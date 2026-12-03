@@ -13,7 +13,7 @@ const ETAPAS_FLUXO = [
   },
   {
     nome: "Desenvolvimento de Projeto",
-    diasUteis: 5,
+    diasUteis: 7,
     descricao: "Vistoria técnica, definição de layout, dimensionamento e elaboração do projeto executivo."
   },
   {
