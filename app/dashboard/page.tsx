@@ -9,9 +9,8 @@ import {
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 
-// Grades atualizadas e reordenadas
+// Grades atualizadas (sem "Pré Contrato Vist.")
 const ETAPAS = [
-  { nome: "Pré Contrato Vist.", cor: "bg-orange-50 border-orange-200 text-orange-800" },
   { nome: "Inserir Documentos", cor: "bg-slate-100 border-slate-200 text-slate-800" },
   { nome: "Vist. Agendada", cor: "bg-yellow-50 border-yellow-200 text-yellow-800" },
   { nome: "Layout", cor: "bg-lime-50 border-lime-200 text-lime-800" },
@@ -93,6 +92,11 @@ const gerarTokenRastreio = () => {
   return token;
 };
 
+const IconeVistoriado = () => (
+  <svg className="w-3.5 h-3.5 text-sky-600 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 5l6 14 6-14" />
+  </svg>
+);
 const IconeCheck = () => <svg className="w-3.5 h-3.5 text-green-600 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>;
 const IconeCancel = () => <svg className="w-3.5 h-3.5 text-red-600 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>;
 const IconeLivro = () => <svg className="w-3.5 h-3.5 text-gray-700 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>;
@@ -116,6 +120,7 @@ export default function Dashboard() {
   const [buscaModalAberto, setBuscaModalAberto] = useState(false);
   const [termoBusca, setTermoBusca] = useState("");
   
+  const [minVistoriado, setMinVistoriado] = useState(false);
   const [minFinalizadas, setMinFinalizadas] = useState(false);
   const [minCanceladas, setMinCanceladas] = useState(false);
 
@@ -155,7 +160,7 @@ export default function Dashboard() {
     valorCA: "", caCheck: false, caCheck1: false, caCheck2: false, dataCA1: "", dataCA2: "",
     valorPS: "", psCheck1: false, psCheck2: false, dataPS1: "", dataPS2: "",
     valorUS: "", usCheck: false, usCheck1: false, usCheck2: false, dataUS1: "", dataUS2: "",
-    valorDMS: "", dmsCheck: false, numeroOS: 0, tokenRastreio: "", etapa: "Pré Contrato Vist.",
+    valorDMS: "", dmsCheck: false, numeroOS: 0, tokenRastreio: "", etapa: "Inserir Documentos",
     dataCriacao: "", dataFinalizacao: ""
   };
 
@@ -183,7 +188,7 @@ export default function Dashboard() {
       const payload: Record<string, any> = {
         numeroOS: dados.numeroOS || 0,
         cliente: dados.cliente || "",
-        etapa: dados.etapa || "Pré Contrato Vist.",
+        etapa: dados.etapa || "Inserir Documentos",
         dataInstalacao: dados.dataInstalacao || "",
         atualizadoEm: new Date().toISOString()
       };
@@ -420,7 +425,7 @@ export default function Dashboard() {
         await sincronizarRastreioPublico(token, {
           numeroOS: novaOS.numeroOS,
           cliente: novaOS.cliente,
-          etapa: novaOS.etapa || "Pré Contrato Vist.",
+          etapa: novaOS.etapa || "Inserir Documentos",
           dataInstalacao: novaOS.dataInstalacao,
           dataCriacao: dataCriacaoFixa,
           dataFinalizacao: novaOS.dataFinalizacao || ""
@@ -434,7 +439,7 @@ export default function Dashboard() {
           ...novaOS,
           numeroOS: proximoNumero,
           tokenRastreio: novoToken,
-          etapa: "Pré Contrato Vist.",
+          etapa: "Inserir Documentos",
           dataCriacao: dataCriacaoNova,
           historico: [registrarAuditoria("Criou a OS")],
           anexos: []
@@ -443,7 +448,7 @@ export default function Dashboard() {
         await sincronizarRastreioPublico(novoToken, {
           numeroOS: proximoNumero,
           cliente: novaOS.cliente,
-          etapa: "Pré Contrato Vist.",
+          etapa: "Inserir Documentos",
           dataInstalacao: novaOS.dataInstalacao,
           dataCriacao: dataCriacaoNova,
           dataFinalizacao: ""
@@ -879,16 +884,17 @@ export default function Dashboard() {
           </div>
         )}
         
-        <div className="flex gap-1 items-center mt-2">
+        <div className="flex justify-between gap-1 items-center mt-2">
           <button 
             onClick={() => setExpandido(!expandido)}
-            className="flex-1 text-blue-600 font-bold hover:underline bg-gray-50 py-1 px-1 rounded border border-gray-100 text-[9.5px] text-center whitespace-nowrap"
+            className="text-blue-600 font-bold hover:underline bg-gray-50 py-0.5 px-1.5 rounded border border-gray-100 text-[8.5px] text-center whitespace-nowrap shrink-0"
           >
             {expandido ? "▲ Ocultar" : "▼ Expandir"}
           </button>
-          <div className="flex gap-[3px] shrink-0 bg-gray-50 p-1 rounded-sm border border-gray-100 items-center">
+          <div className="flex gap-[2.5px] shrink-0 bg-gray-50 p-1 rounded-sm border border-gray-100 items-center">
             <button type="button" title="Link de Acompanhamento (Cliente)" onClick={() => abrirLinkCliente(os)}><IconeLink /></button>
             <button type="button" title="Editar OS" onClick={() => abrirEdicaoOS(os)}><IconeLapis /></button>
+            <button type="button" title="Mover para Vistoriado" onClick={() => setOsStatusModal({ id: os.id, acao: "Vistoriado", data: new Date().toISOString().split("T")[0] })}><IconeVistoriado /></button>
             <button type="button" title="Finalizar" onClick={() => setOsStatusModal({ id: os.id, acao: "Finalizada", data: new Date().toISOString().split("T")[0] })}><IconeCheck /></button>
             <button type="button" title="Cancelar" onClick={() => setOsStatusModal({ id: os.id, acao: "Cancelada", data: new Date().toISOString().split("T")[0] })}><IconeCancel /></button>
             <button type="button" title="Histórico" onClick={() => setOsHistorico(os)}><IconeLivro /></button>
@@ -1011,6 +1017,12 @@ export default function Dashboard() {
       <main className="flex-1 overflow-x-auto overflow-y-hidden p-4 flex gap-3 items-start border-b-4 border-gray-200 bg-gray-50">
         {ETAPAS.map((etp) => {
           const isMin = minimizados.includes(etp.nome);
+          const osDaEtapa = listaOS.filter(os =>
+            etp.nome === "Inserir Documentos"
+              ? os.etapa === "Inserir Documentos" || os.etapa === "Pré Contrato Vist."
+              : os.etapa === etp.nome
+          );
+
           return (
             <div 
               key={etp.nome} 
@@ -1027,8 +1039,8 @@ export default function Dashboard() {
               
               {!isMin && (
                 <div className="p-2 flex-1 overflow-y-auto">
-                  {listaOS.filter(os => os.etapa === etp.nome).map(os => <OsCard key={os.id} os={os} />)}
-                  {listaOS.filter(os => os.etapa === etp.nome).length === 0 && (
+                  {osDaEtapa.map(os => <OsCard key={os.id} os={os} />)}
+                  {osDaEtapa.length === 0 && (
                     <div className="text-center text-gray-400 text-[9px] mt-2 p-2 border border-dashed rounded bg-white/40">Soltar OS aqui</div>
                   )}
                 </div>
@@ -1036,7 +1048,7 @@ export default function Dashboard() {
               {isMin && (
                 <div className="flex-1 flex items-start justify-center pt-2">
                   <span className="bg-white border text-gray-700 text-[9px] w-5 h-5 flex items-center justify-center rounded-full font-bold shadow-sm">
-                    {listaOS.filter(os => os.etapa === etp.nome).length}
+                    {osDaEtapa.length}
                   </span>
                 </div>
               )}
@@ -1073,6 +1085,22 @@ export default function Dashboard() {
             <div className="flex flex-col gap-1.5">
                {listaOS.filter(os => os.etapa === "Cancelada").map(os => 
                  <LinhaPlanilhaRodape key={os.id} os={os} corTexto="text-red-800" bgLinha="bg-red-50/50" />
+               )}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-sky-50 border border-sky-200 p-2 rounded-md">
+          <div className="flex justify-between items-center border-b border-sky-200 pb-1 mb-2">
+            <h2 className="text-sky-800 font-bold text-xs">📋 Vistoriado ({listaOS.filter(os => os.etapa === "Vistoriado").length})</h2>
+            <button onClick={() => setMinVistoriado(!minVistoriado)} className="text-sky-800 text-xs hover:bg-sky-200 px-2 py-0.5 rounded border border-sky-200 bg-white">
+              {minVistoriado ? "➕ Expandir" : "➖ Minimizar"}
+            </button>
+          </div>
+          {!minVistoriado && (
+            <div className="flex flex-col gap-1.5">
+               {listaOS.filter(os => os.etapa === "Vistoriado").map(os => 
+                 <LinhaPlanilhaRodape key={os.id} os={os} corTexto="text-sky-800" bgLinha="bg-sky-50/50" />
                )}
             </div>
           )}
@@ -1193,7 +1221,7 @@ export default function Dashboard() {
             <div className="overflow-y-auto flex-1 space-y-2 pr-1">
               {!termoBusca.trim() ? (
                 <div className="text-center text-gray-400 italic py-12 border-2 border-dashed rounded bg-gray-50">
-                  Digite qualquer palavra, número ou nome acima para localizar OSs no Kanban, Finalizadas ou Canceladas.
+                  Digite qualquer palavra, número ou nome acima para localizar OSs no Kanban, Vistoriado, Finalizadas ou Canceladas.
                 </div>
               ) : resultadosBusca.length === 0 ? (
                 <div className="text-center text-gray-500 italic py-12 border rounded bg-gray-50">
@@ -1216,6 +1244,8 @@ export default function Dashboard() {
                               ? "bg-green-100 text-green-800 border-green-300"
                               : os.etapa === "Cancelada"
                               ? "bg-red-100 text-red-800 border-red-300"
+                              : os.etapa === "Vistoriado"
+                              ? "bg-sky-100 text-sky-800 border-sky-300"
                               : "bg-blue-100 text-blue-800 border-blue-200"
                           }`}>
                             {os.etapa}
@@ -1540,17 +1570,28 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* MODAL: SOLICITAR DATA DE FINALIZAÇÃO/CANCELAMENTO */}
+      {/* MODAL: SOLICITAR DATA DE VISTORIADO / FINALIZAÇÃO / CANCELAMENTO */}
       {osStatusModal && (
         <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-[70]">
           <div className="bg-white rounded-lg shadow-xl w-full max-w-sm p-5">
             <h2 className="font-bold text-gray-800 mb-4 text-sm border-b pb-2">Confirmar Ação: {osStatusModal.acao}</h2>
             <form onSubmit={confirmarStatusComData}>
-              <label className="block text-xs font-bold text-gray-700 mb-1">Data da Finalização / Cancelamento:</label>
+              <label className="block text-xs font-bold text-gray-700 mb-1">Data do Registro:</label>
               <input type="date" required className="w-full border p-2 rounded text-sm mb-5 text-black" value={osStatusModal.data} onChange={e => setOsStatusModal({...osStatusModal, data: e.target.value})} />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setOsStatusModal(null)} className="px-3 py-1.5 border rounded bg-gray-100 hover:bg-gray-200 text-gray-700">Cancelar</button>
-                <button type="submit" className={`px-4 py-1.5 text-white font-bold rounded shadow-md ${osStatusModal.acao === "Finalizada" ? "bg-green-600 hover:bg-green-700" : "bg-red-600 hover:bg-red-700"}`}>Confirmar</button>
+                <button
+                  type="submit"
+                  className={`px-4 py-1.5 text-white font-bold rounded shadow-md ${
+                    osStatusModal.acao === "Finalizada"
+                      ? "bg-green-600 hover:bg-green-700"
+                      : osStatusModal.acao === "Vistoriado"
+                      ? "bg-sky-600 hover:bg-sky-700"
+                      : "bg-red-600 hover:bg-red-700"
+                  }`}
+                >
+                  Confirmar
+                </button>
               </div>
             </form>
           </div>
