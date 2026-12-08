@@ -107,6 +107,11 @@ const IconeLixeira = () => <svg className="w-3 h-3 text-red-700 hover:scale-110"
 const IconeRepatriar = () => <svg className="w-3 h-3 text-gray-700 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"></path></svg>;
 const IconeLupa = () => <svg className="w-4 h-4 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>;
 const IconeLink = () => <svg className="w-3 h-3 text-indigo-600 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path></svg>;
+const IconeListaResumida = () => (
+  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
+  </svg>
+);
 
 export default function Dashboard() {
   const router = useRouter();
@@ -115,6 +120,7 @@ export default function Dashboard() {
   const [minimizados, setMinimizados] = useState<string[]>([]);
   const [notificacoesAbertas, setNotificacoesAbertas] = useState(false);
   const [ultimaNotificacaoLida, setUltimaNotificacaoLida] = useState<string | null>(null);
+  const [modoResumido, setModoResumido] = useState(false);
   
   // Busca Global (Lupa)
   const [buscaModalAberto, setBuscaModalAberto] = useState(false);
@@ -778,6 +784,21 @@ export default function Dashboard() {
     const [expandido, setExpandido] = useState(false);
     const atrasada = isDataAtrasada(os.dataInstalacao);
 
+    if (modoResumido) {
+      return (
+        <div
+          draggable
+          onDragStart={(e) => handleDragStart(e, os.id, os.etapa)}
+          title={`${os.numeroOS ? `OS ${os.numeroOS} - ` : ""}${os.cliente}`}
+          className="bg-white px-2 py-1.5 rounded shadow-sm border border-gray-200 cursor-grab mb-1.5 hover:shadow-md hover:border-blue-300 transition text-[10px]"
+        >
+          <p className="font-bold text-[10.5px] text-blue-900 leading-tight">
+            {os.numeroOS ? `OS ${os.numeroOS} - ` : ""}{os.cliente}
+          </p>
+        </div>
+      );
+    }
+
     const checkCA1 = os.caCheck1 ?? os.caCheck ?? false;
     const checkCA2 = os.caCheck2 ?? os.caCheck ?? false;
     const checkUS1 = os.usCheck1 ?? os.usCheck ?? false;
@@ -1007,6 +1028,20 @@ export default function Dashboard() {
               </div>
             )}
           </div>
+
+          {/* BOTÃO DE VISUALIZAÇÃO RESUMIDA (3 TRAÇOS) AO LADO DO SINO */}
+          <button
+            type="button"
+            onClick={() => setModoResumido(!modoResumido)}
+            title={modoResumido ? "Exibir cards completos" : "Exibir cards resumidos (somente OS e Nome)"}
+            className={`p-1.5 rounded-full transition flex items-center justify-center border ${
+              modoResumido
+                ? "bg-blue-600 text-white border-blue-600 shadow-sm"
+                : "bg-gray-100 hover:bg-blue-100 text-gray-700 border-gray-200"
+            }`}
+          >
+            <IconeListaResumida />
+          </button>
 
           <button onClick={fazerLogout} className="bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-xs hover:bg-red-500 hover:text-white font-medium shadow-sm transition">
             Sair
