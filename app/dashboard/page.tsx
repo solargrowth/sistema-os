@@ -2,12 +2,23 @@
 
 import { useState, useEffect, useRef } from "react";
 import { auth, db, storage } from "../../lib/firebase";
-import { signOut } from "firebase/auth";
+import { onAuthStateChanged, signOut } from "firebase/auth";
 import { useRouter } from "next/navigation";
 import { 
   collection, addDoc, onSnapshot, doc, updateDoc, arrayUnion, deleteDoc, setDoc 
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
+import VistoriasModal from "./VistoriasModal";
+import {
+  PRINCIPIOS_CALCULO_INICIAL,
+  formatarDataVistoriaBR,
+  getStatusVistoriaClasses,
+  ordenarVistoriasPorDataHora,
+  type AnexoVistoria,
+  type PrincipiosCalculoVistoria,
+  type Vistoria,
+  type Vistoriador,
+} from "../../lib/vistorias";
 
 // Grades atualizadas (sem "Pré Contrato Vist.")
 const ETAPAS = [
@@ -102,6 +113,21 @@ const IconeCancel = () => <svg className="w-3 h-3 text-red-600 hover:scale-110" 
 const IconeLivro = () => <svg className="w-3 h-3 text-gray-700 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>;
 const IconeGrafico = () => <svg className="w-3 h-3 text-blue-600 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>;
 const IconeClipe = () => <svg className="w-3 h-3 text-gray-800 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path></svg>;
+const IconeCarro = ({ vinculado = false }: { vinculado?: boolean }) => (
+  <svg
+    className={`w-3 h-3 hover:scale-110 ${vinculado ? "text-emerald-600" : "text-teal-700"}`}
+    fill="none"
+    stroke="currentColor"
+    viewBox="0 0 24 24"
+  >
+    <path
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="2"
+      d="M5 13l1.5-4.5A2 2 0 018.4 7h7.2a2 2 0 011.9 1.5L19 13m-14 0h14m-14 0v4a1 1 0 001 1h1a1 1 0 001-1v-1h8v1a1 1 0 001 1h1a1 1 0 001-1v-4M7.5 15.5h.01M16.5 15.5h.01"
+    />
+  </svg>
+);
 const IconeLapis = () => <svg className="w-3 h-3 text-orange-600 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>;
 const IconeLixeira = () => <svg className="w-3 h-3 text-red-700 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>;
 const IconeRepatriar = () => <svg className="w-3 h-3 text-gray-700 hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"></path></svg>;
@@ -134,6 +160,12 @@ export default function Dashboard() {
   const [osHistorico, setOsHistorico] = useState<any | null>(null);
   const [osDashboard, setOsDashboard] = useState<any | null>(null);
   const [osAnexos, setOsAnexos] = useState<any | null>(null);
+  const [osVincularVistoria, setOsVincularVistoria] = useState<any | null>(null);
+  const [vistoriaSelecionadaVinculo, setVistoriaSelecionadaVinculo] = useState("");
+  const [buscaVistoriaVinculo, setBuscaVistoriaVinculo] = useState("");
+  const [salvandoVinculoVistoria, setSalvandoVinculoVistoria] = useState(false);
+  const [anexosVistoriaVinculada, setAnexosVistoriaVinculada] = useState<AnexoVistoria[]>([]);
+  const [modalAnexosVistoriaVinculada, setModalAnexosVistoriaVinculada] = useState(false);
   const [osLinkModal, setOsLinkModal] = useState<{ os: any; url: string; copiado: boolean } | null>(null);
   
   // Estados para Upload Múltiplo e Exclusão de Anexos
@@ -148,6 +180,13 @@ export default function Dashboard() {
   const [dreModal, setDreModal] = useState(false);
   const [instModal, setInstModal] = useState(false);
   const [vencModal, setVencModal] = useState<"PS" | "US" | "CA" | null>(null);
+  const [vistoriasModal, setVistoriasModal] = useState(false);
+  const [listaVistorias, setListaVistorias] = useState<Vistoria[]>([]);
+  const [listaVistoriadores, setListaVistoriadores] = useState<Vistoriador[]>([]);
+  const [principiosCalculo, setPrincipiosCalculo] = useState<PrincipiosCalculoVistoria>(
+    PRINCIPIOS_CALCULO_INICIAL
+  );
+  const [erroPermissaoVistorias, setErroPermissaoVistorias] = useState<string | null>(null);
 
   // Filtros por Instalador nos Modais
   const [filtroInstaladorInst, setFiltroInstaladorInst] = useState("TODOS");
@@ -217,29 +256,137 @@ export default function Dashboard() {
     const notifSalva = localStorage.getItem("ultimaNotificacaoLida");
     if (notifSalva) setUltimaNotificacaoLida(notifSalva);
 
-    const unsub = onSnapshot(collection(db, "ordens_servico"), (snapshot) => {
-      const ordens: any[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setListaOS(ordens);
+    try {
+      const configLocal = localStorage.getItem("vistorias_principios_calculo");
+      if (configLocal) {
+        const parsed = JSON.parse(configLocal) as Partial<PrincipiosCalculoVistoria>;
+        setPrincipiosCalculo({
+          ...PRINCIPIOS_CALCULO_INICIAL,
+          ...parsed,
+        });
+      }
+    } catch {
+      // Ignora JSON inválido no localStorage
+    }
 
-      // Garante que links públicos já existentes recebam a dataCriacao original da OS
-      ordens.forEach((os) => {
-        if (os.tokenRastreio && !tokensSincronizadosRef.current.has(os.tokenRastreio)) {
-          tokensSincronizadosRef.current.add(os.tokenRastreio);
-          const dataCriacaoFixa = os.dataCriacao || os.historico?.[0]?.data || "";
-          if (dataCriacaoFixa) {
-            sincronizarRastreioPublico(os.tokenRastreio, {
-              numeroOS: os.numeroOS,
-              cliente: os.cliente,
-              etapa: os.etapa,
-              dataInstalacao: os.dataInstalacao,
-              dataCriacao: dataCriacaoFixa,
-              dataFinalizacao: os.dataFinalizacao || ""
-            });
+    let unsubOS: (() => void) | null = null;
+    let unsubVistorias: (() => void) | null = null;
+    let unsubVistoriadores: (() => void) | null = null;
+    let unsubConfigVistorias: (() => void) | null = null;
+
+    const limparListeners = () => {
+      unsubOS?.();
+      unsubVistorias?.();
+      unsubVistoriadores?.();
+      unsubConfigVistorias?.();
+      unsubOS = null;
+      unsubVistorias = null;
+      unsubVistoriadores = null;
+      unsubConfigVistorias = null;
+    };
+
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      limparListeners();
+      if (!user) {
+        return;
+      }
+
+      setErroPermissaoVistorias(null);
+
+      unsubOS = onSnapshot(
+        collection(db, "ordens_servico"),
+        (snapshot) => {
+          const ordens: any[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+          setListaOS(ordens);
+
+          // Garante que links públicos já existentes recebam a dataCriacao original da OS
+          ordens.forEach((os) => {
+            if (os.tokenRastreio && !tokensSincronizadosRef.current.has(os.tokenRastreio)) {
+              tokensSincronizadosRef.current.add(os.tokenRastreio);
+              const dataCriacaoFixa = os.dataCriacao || os.historico?.[0]?.data || "";
+              if (dataCriacaoFixa) {
+                sincronizarRastreioPublico(os.tokenRastreio, {
+                  numeroOS: os.numeroOS,
+                  cliente: os.cliente,
+                  etapa: os.etapa,
+                  dataInstalacao: os.dataInstalacao,
+                  dataCriacao: dataCriacaoFixa,
+                  dataFinalizacao: os.dataFinalizacao || ""
+                });
+              }
+            }
+          });
+        },
+        (error) => {
+          console.warn("Erro ao ler ordens_servico:", error.message);
+        }
+      );
+
+      unsubVistorias = onSnapshot(
+        collection(db, "vistorias"),
+        (snapshot) => {
+          const registros = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<Vistoria, "id">),
+          }));
+          setListaVistorias(registros);
+        },
+        (error) => {
+          console.warn("Erro ao ler vistorias:", error.message);
+          if (error.code === "permission-denied") {
+            setErroPermissaoVistorias(
+              "Sem permissão no Firestore para ler 'vistorias' ou 'vistoriadores'. Publique as regras das novas coleções no Console do Firebase."
+            );
           }
         }
-      });
+      );
+
+      unsubVistoriadores = onSnapshot(
+        collection(db, "vistoriadores"),
+        (snapshot) => {
+          const registros = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<Vistoriador, "id">),
+          }));
+          setListaVistoriadores(registros);
+        },
+        (error) => {
+          console.warn("Erro ao ler vistoriadores:", error.message);
+          if (error.code === "permission-denied") {
+            setErroPermissaoVistorias(
+              "Sem permissão no Firestore para ler 'vistorias' ou 'vistoriadores'. Publique as regras das novas coleções no Console do Firebase."
+            );
+          }
+        }
+      );
+
+      unsubConfigVistorias = onSnapshot(
+        doc(db, "configuracoes_vistorias", "principios_calculo"),
+        (snap) => {
+          if (snap.exists()) {
+            const dados = snap.data() as Partial<PrincipiosCalculoVistoria>;
+            const atualizado: PrincipiosCalculoVistoria = {
+              ...PRINCIPIOS_CALCULO_INICIAL,
+              ...dados,
+            };
+            setPrincipiosCalculo(atualizado);
+            try {
+              localStorage.setItem("vistorias_principios_calculo", JSON.stringify(atualizado));
+            } catch {
+              // Ignora falha de armazenamento local
+            }
+          }
+        },
+        (error) => {
+          console.warn("Aviso ao ler configuracoes_vistorias:", error.message);
+        }
+      );
     });
-    return () => unsub();
+
+    return () => {
+      unsubAuth();
+      limparListeners();
+    };
   }, []);
 
   // Garante que a OS possua um token e dataCriacao fixa, abrindo o modal com o link público
@@ -347,6 +494,13 @@ export default function Dashboard() {
         if (osExcluida?.tokenRastreio) {
           await deleteDoc(doc(db, "rastreio_publico", osExcluida.tokenRastreio)).catch(() => {});
         }
+        if (osExcluida?.vistoriaId) {
+          await updateDoc(doc(db, "vistorias", osExcluida.vistoriaId), {
+            osId: "",
+            osNumero: 0,
+            osCliente: "",
+          }).catch(() => {});
+        }
         alert("Ordem de Serviço excluída com sucesso!");
       } catch (error) {
         console.error(error);
@@ -357,6 +511,169 @@ export default function Dashboard() {
       }
     } else {
       alert("Senha incorreta! Exclusão bloqueada.");
+    }
+  };
+
+  const getVistoriaVinculadaDaOS = (os: any): Vistoria | null => {
+    if (!os) return null;
+    if (os.vistoriaId) {
+      const porId = listaVistorias.find((v) => v.id === os.vistoriaId);
+      if (porId) return porId;
+    }
+    return listaVistorias.find((v) => v.osId === os.id) || null;
+  };
+
+  const getOSVinculadaAVistoria = (vistoria: Vistoria): { id: string; numeroOS?: number; cliente?: string } | null => {
+    const porListaOS = listaOS.find((o) => o.vistoriaId === vistoria.id);
+    if (porListaOS) {
+      return { id: porListaOS.id, numeroOS: porListaOS.numeroOS, cliente: porListaOS.cliente };
+    }
+    if (vistoria.osId) {
+      const osObj = listaOS.find((o) => o.id === vistoria.osId);
+      return {
+        id: vistoria.osId,
+        numeroOS: osObj?.numeroOS ?? vistoria.osNumero,
+        cliente: osObj?.cliente ?? vistoria.osCliente,
+      };
+    }
+    return null;
+  };
+
+  const abrirModalVincularVistoria = (os: any) => {
+    const atual = getVistoriaVinculadaDaOS(os);
+    setOsVincularVistoria(os);
+    setVistoriaSelecionadaVinculo(atual?.id || "");
+    setBuscaVistoriaVinculo("");
+    setModalAnexosVistoriaVinculada(false);
+  };
+
+  // Ouve em tempo real os anexos da vistoria vinculada à OS aberta no popup do carro
+  const vistoriaVinculadaAtiva = osVincularVistoria
+    ? getVistoriaVinculadaDaOS(osVincularVistoria)
+    : null;
+  const vistoriaVinculadaAtivaId = vistoriaVinculadaAtiva?.id || "";
+  const tokenVistoriaVinculadaAtiva = vistoriaVinculadaAtiva
+    ? listaVistoriadores.find((v) => v.id === vistoriaVinculadaAtiva.vistoriadorId)
+        ?.tokenAcompanhamento || ""
+    : "";
+
+  useEffect(() => {
+    if (!vistoriaVinculadaAtivaId || !tokenVistoriaVinculadaAtiva) {
+      return;
+    }
+
+    const unsub = onSnapshot(
+      collection(db, "vistoriador_publico", tokenVistoriaVinculadaAtiva, "anexos"),
+      (snapshot) => {
+        const lista = snapshot.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AnexoVistoria, "id">),
+          }))
+          .filter((a) => a.vistoriaId === vistoriaVinculadaAtivaId)
+          .sort((a, b) => (b.data || "").localeCompare(a.data || ""));
+        setAnexosVistoriaVinculada(lista);
+      },
+      (error) => {
+        console.warn("Aviso ao ler anexos da vistoria vinculada:", error.message);
+      }
+    );
+
+    return () => {
+      unsub();
+      setAnexosVistoriaVinculada([]);
+    };
+  }, [vistoriaVinculadaAtivaId, tokenVistoriaVinculadaAtiva]);
+
+  const salvarVinculoVistoria = async () => {
+    if (!osVincularVistoria || !vistoriaSelecionadaVinculo) return;
+
+    const vistoriaAlvo = listaVistorias.find((v) => v.id === vistoriaSelecionadaVinculo);
+    if (!vistoriaAlvo) {
+      alert("Vistoria selecionada não encontrada.");
+      return;
+    }
+
+    // Garante estritamente que nenhuma vistoria seja vinculada a mais de uma OS
+    const osDona = getOSVinculadaAVistoria(vistoriaAlvo);
+    if (osDona && osDona.id !== osVincularVistoria.id) {
+      alert(
+        `Esta vistoria já está vinculada à OS #${osDona.numeroOS || "-"} (${osDona.cliente || ""}) e não pode ser vinculada a mais de uma OS.`
+      );
+      return;
+    }
+
+    setSalvandoVinculoVistoria(true);
+    try {
+      const vistoriaAnterior = getVistoriaVinculadaDaOS(osVincularVistoria);
+      if (vistoriaAnterior && vistoriaAnterior.id !== vistoriaAlvo.id) {
+        await updateDoc(doc(db, "vistorias", vistoriaAnterior.id), {
+          osId: "",
+          osNumero: 0,
+          osCliente: "",
+        });
+      }
+
+      const resumo = `${formatarDataVistoriaBR(vistoriaAlvo.data)} ${vistoriaAlvo.hora || ""} - ${vistoriaAlvo.cliente}`.trim();
+
+      await Promise.all([
+        updateDoc(doc(db, "vistorias", vistoriaAlvo.id), {
+          osId: osVincularVistoria.id,
+          osNumero: osVincularVistoria.numeroOS || 0,
+          osCliente: osVincularVistoria.cliente || "",
+        }),
+        updateDoc(doc(db, "ordens_servico", osVincularVistoria.id), {
+          vistoriaId: vistoriaAlvo.id,
+          vistoriaResumo: resumo,
+          historico: arrayUnion(
+            registrarAuditoria(`Vinculou a vistoria de ${vistoriaAlvo.cliente} (${formatarDataVistoriaBR(vistoriaAlvo.data)})`)
+          ),
+        }),
+      ]);
+
+      setOsVincularVistoria(null);
+      setVistoriaSelecionadaVinculo("");
+    } catch (error) {
+      console.error("Erro ao vincular vistoria à OS:", error);
+      alert("Erro ao vincular vistoria à OS.");
+    } finally {
+      setSalvandoVinculoVistoria(false);
+    }
+  };
+
+  const desvincularVistoriaDaOS = async () => {
+    if (!osVincularVistoria) return;
+    const vistoriaAtual = getVistoriaVinculadaDaOS(osVincularVistoria);
+
+    setSalvandoVinculoVistoria(true);
+    try {
+      if (vistoriaAtual) {
+        await updateDoc(doc(db, "vistorias", vistoriaAtual.id), {
+          osId: "",
+          osNumero: 0,
+          osCliente: "",
+        });
+      }
+
+      await updateDoc(doc(db, "ordens_servico", osVincularVistoria.id), {
+        vistoriaId: "",
+        vistoriaResumo: "",
+        historico: arrayUnion(
+          registrarAuditoria(
+            vistoriaAtual
+              ? `Desvinculou a vistoria de ${vistoriaAtual.cliente}`
+              : "Desvinculou a vistoria da OS"
+          )
+        ),
+      });
+
+      setOsVincularVistoria({ ...osVincularVistoria, vistoriaId: "", vistoriaResumo: "" });
+      setVistoriaSelecionadaVinculo("");
+    } catch (error) {
+      console.error("Erro ao desvincular vistoria:", error);
+      alert("Erro ao desvincular vistoria.");
+    } finally {
+      setSalvandoVinculoVistoria(false);
     }
   };
 
@@ -921,6 +1238,17 @@ export default function Dashboard() {
             <button type="button" title="Histórico" onClick={() => setOsHistorico(os)}><IconeLivro /></button>
             <button type="button" title="Dashboard Financeiro" onClick={() => setOsDashboard(os)}><IconeGrafico /></button>
             <button type="button" title="Anexos" onClick={() => setOsAnexos(os)}><IconeClipe /></button>
+            <button
+              type="button"
+              title={
+                getVistoriaVinculadaDaOS(os)
+                  ? `Vistoria vinculada: ${getVistoriaVinculadaDaOS(os)?.cliente} (${formatarDataVistoriaBR(getVistoriaVinculadaDaOS(os)?.data)})`
+                  : "Vincular Vistoria"
+              }
+              onClick={() => abrirModalVincularVistoria(os)}
+            >
+              <IconeCarro vinculado={Boolean(getVistoriaVinculadaDaOS(os))} />
+            </button>
           </div>
         </div>
       </div>
@@ -957,30 +1285,34 @@ export default function Dashboard() {
     <div className="flex flex-col h-screen bg-white font-sans text-xs">
       
       <header className="bg-white shadow-sm border-b px-4 py-2.5 flex flex-wrap justify-between items-center gap-2 shrink-0">
-        <h1 className="text-lg font-bold text-gray-800">Controle de Operações</h1>
-        <div className="flex flex-wrap gap-2 items-center">
+        <h1 className="text-base lg:text-lg font-bold text-gray-800 whitespace-nowrap">Controle de Operações</h1>
+        <div className="flex flex-wrap gap-1.5 items-center">
           
-          <button onClick={() => { setFiltroInstaladorInst("TODOS"); setInstModal(true); }} className="bg-indigo-100 text-indigo-800 border border-indigo-300 px-2.5 py-1.5 rounded text-xs hover:bg-indigo-200 font-bold flex items-center gap-1 shadow-sm transition">
+          <button onClick={() => { setFiltroInstaladorInst("TODOS"); setInstModal(true); }} className="bg-indigo-100 text-indigo-800 border border-indigo-300 px-2 py-1.5 rounded text-[11px] hover:bg-indigo-200 font-bold flex items-center gap-1 shadow-sm transition whitespace-nowrap">
             📅 Prox. Instalações
           </button>
 
-          <button onClick={() => { setFiltroInstaladorVenc("TODOS"); setVencModal("PS"); }} className="bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-1.5 rounded text-xs hover:bg-amber-200 font-bold flex items-center gap-1 shadow-sm transition">
+          <button onClick={() => { setFiltroInstaladorVenc("TODOS"); setVencModal("PS"); }} className="bg-amber-100 text-amber-900 border border-amber-300 px-2 py-1.5 rounded text-[11px] hover:bg-amber-200 font-bold flex items-center gap-1 shadow-sm transition whitespace-nowrap">
             ⏳ Venc. PS
           </button>
 
-          <button onClick={() => { setFiltroInstaladorVenc("TODOS"); setVencModal("US"); }} className="bg-sky-100 text-sky-900 border border-sky-300 px-2.5 py-1.5 rounded text-xs hover:bg-sky-200 font-bold flex items-center gap-1 shadow-sm transition">
+          <button onClick={() => { setFiltroInstaladorVenc("TODOS"); setVencModal("US"); }} className="bg-sky-100 text-sky-900 border border-sky-300 px-2 py-1.5 rounded text-[11px] hover:bg-sky-200 font-bold flex items-center gap-1 shadow-sm transition whitespace-nowrap">
             ⏳ Venc. US
           </button>
 
-          <button onClick={() => { setFiltroInstaladorVenc("TODOS"); setVencModal("CA"); }} className="bg-orange-100 text-orange-900 border border-orange-300 px-2.5 py-1.5 rounded text-xs hover:bg-orange-200 font-bold flex items-center gap-1 shadow-sm transition">
+          <button onClick={() => { setFiltroInstaladorVenc("TODOS"); setVencModal("CA"); }} className="bg-orange-100 text-orange-900 border border-orange-300 px-2 py-1.5 rounded text-[11px] hover:bg-orange-200 font-bold flex items-center gap-1 shadow-sm transition whitespace-nowrap">
             ⏳ Venc. CA
           </button>
+
+          <button onClick={() => setVistoriasModal(true)} className="bg-teal-100 text-teal-900 border border-teal-300 px-2 py-1.5 rounded text-[11px] hover:bg-teal-200 font-bold flex items-center gap-1 shadow-sm transition whitespace-nowrap">
+            🔍 Vistorias
+          </button>
           
-          <button onClick={abrirDRE} className="bg-emerald-100 text-emerald-800 border border-emerald-300 px-2.5 py-1.5 rounded text-xs hover:bg-emerald-200 font-bold flex items-center gap-1 shadow-sm transition">
+          <button onClick={abrirDRE} className="bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-1.5 rounded text-[11px] hover:bg-emerald-200 font-bold flex items-center gap-1 shadow-sm transition whitespace-nowrap">
             📊 Gerar DRE
           </button>
           
-          <button onClick={() => { setNovaOS(valorInicialOS); setEditandoId(null); setModalAberto(true); }} className="bg-blue-600 text-white px-3 py-1.5 rounded text-xs hover:bg-blue-700 font-bold shadow-sm transition">
+          <button onClick={() => { setNovaOS(valorInicialOS); setEditandoId(null); setModalAberto(true); }} className="bg-blue-600 text-white px-2.5 py-1.5 rounded text-[11px] hover:bg-blue-700 font-bold shadow-sm transition whitespace-nowrap">
             + Nova OS
           </button>
 
@@ -1336,6 +1668,13 @@ export default function Dashboard() {
                           className="px-2.5 py-1 bg-gray-100 text-gray-800 border border-gray-200 rounded font-bold hover:bg-gray-200 flex items-center gap-1"
                         >
                           <IconeClipe /> Anexos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setBuscaModalAberto(false); abrirModalVincularVistoria(os); }}
+                          className="px-2.5 py-1 bg-teal-50 text-teal-800 border border-teal-200 rounded font-bold hover:bg-teal-100 flex items-center gap-1"
+                        >
+                          <IconeCarro vinculado={Boolean(getVistoriaVinculadaDaOS(os))} /> Vistoria
                         </button>
                       </div>
                     </div>
@@ -1880,6 +2219,318 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* POPUP: VINCULAR VISTORIA À OS (ÍCONE CARRO) */}
+      {osVincularVistoria && (() => {
+        const vistoriaAtual = getVistoriaVinculadaDaOS(osVincularVistoria);
+        const q = buscaVistoriaVinculo.trim().toLowerCase();
+        const vistoriasOrdenadas = [...listaVistorias]
+          .sort(ordenarVistoriasPorDataHora)
+          .filter((v) => {
+            if (!q) return true;
+            return (
+              (v.cliente || "").toLowerCase().includes(q) ||
+              (v.vistoriadorNome || "").toLowerCase().includes(q) ||
+              (v.endereco || "").toLowerCase().includes(q) ||
+              formatarDataVistoriaBR(v.data).toLowerCase().includes(q)
+            );
+          });
+
+        return (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[75]">
+            <div className="bg-white rounded-lg shadow-xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden">
+              <div className="bg-teal-50 border-b border-teal-200 px-4 py-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-bold text-teal-900 text-sm truncate flex items-center gap-1.5">
+                    <IconeCarro vinculado={Boolean(vistoriaAtual)} />
+                    <span>
+                      Vincular Vistoria — OS #{osVincularVistoria.numeroOS || "-"}
+                    </span>
+                  </h2>
+                  <p className="text-[11px] text-teal-700 truncate">
+                    Cliente da OS: {osVincularVistoria.cliente}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOsVincularVistoria(null)}
+                  disabled={salvandoVinculoVistoria}
+                  className="text-red-500 font-bold text-lg px-1 hover:scale-110"
+                >
+                  &times;
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto space-y-3">
+                {vistoriaAtual && (
+                  <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-3 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <span className="font-bold text-emerald-900 block">
+                          ✓ Vistoria vinculada atualmente
+                        </span>
+                        <p className="text-gray-800 font-bold">
+                          {vistoriaAtual.cliente} — {formatarDataVistoriaBR(vistoriaAtual.data)}{" "}
+                          {vistoriaAtual.hora ? `às ${vistoriaAtual.hora}` : ""}
+                        </p>
+                        <p className="text-[11px] text-gray-600">
+                          Vistoriador: <strong>{vistoriaAtual.vistoriadorNome || "-"}</strong> •{" "}
+                          Status: <strong>{vistoriaAtual.status}</strong>
+                        </p>
+                        <p className="text-[11px] text-gray-600 truncate" title={vistoriaAtual.endereco}>
+                          📍 {vistoriaAtual.endereco}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5 shrink-0 w-[86px]">
+                        <button
+                          type="button"
+                          disabled={salvandoVinculoVistoria}
+                          onClick={desvincularVistoriaDaOS}
+                          className="w-full text-center text-[11px] font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 px-2 py-0.5 rounded disabled:opacity-50 whitespace-nowrap"
+                        >
+                          Desvincular
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setModalAnexosVistoriaVinculada(true)}
+                          className="w-full justify-center text-[11px] font-bold text-teal-800 bg-teal-100 hover:bg-teal-200 border border-teal-300 px-2 py-0.5 rounded whitespace-nowrap flex items-center gap-1 transition"
+                          title="Ver arquivos anexados à vistoria"
+                        >
+                          <span>Arquivos</span>
+                          {anexosVistoriaVinculada.length > 0 && (
+                            <span className="text-[10px] font-black">
+                              ({anexosVistoriaVinculada.length})
+                            </span>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-gray-700">
+                    {vistoriaAtual
+                      ? "Trocar para outra vistoria disponível:"
+                      : "Selecione uma vistoria para vincular a esta OS:"}
+                  </label>
+
+                  <input
+                    type="text"
+                    placeholder="Buscar por cliente, vistoriador, data ou endereço..."
+                    value={buscaVistoriaVinculo}
+                    onChange={(e) => setBuscaVistoriaVinculo(e.target.value)}
+                    className="w-full border border-gray-300 rounded px-2.5 py-1.5 text-xs text-black bg-white"
+                  />
+
+                  <div className="border border-gray-200 rounded-lg max-h-56 overflow-y-auto divide-y divide-gray-100 bg-white">
+                    {vistoriasOrdenadas.length === 0 ? (
+                      <p className="p-4 text-center text-xs text-gray-400 italic">
+                        Nenhuma vistoria cadastrada ou encontrada.
+                      </p>
+                    ) : (
+                      vistoriasOrdenadas.map((v) => {
+                        const osDona = getOSVinculadaAVistoria(v);
+                        const ocupadaPorOutraOS = Boolean(
+                          osDona && osDona.id !== osVincularVistoria.id
+                        );
+                        const selecionada = vistoriaSelecionadaVinculo === v.id;
+
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            disabled={ocupadaPorOutraOS}
+                            onClick={() => setVistoriaSelecionadaVinculo(v.id)}
+                            className={`w-full text-left p-2.5 text-xs transition flex flex-col gap-0.5 ${
+                              ocupadaPorOutraOS
+                                ? "bg-gray-50 text-gray-400 cursor-not-allowed opacity-70"
+                                : selecionada
+                                ? "bg-teal-50 border-l-4 border-teal-600"
+                                : "hover:bg-gray-50 cursor-pointer"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-gray-900 truncate">
+                                {formatarDataVistoriaBR(v.data)} {v.hora || ""} — {v.cliente}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${getStatusVistoriaClasses(
+                                  v.status
+                                )}`}
+                              >
+                                {v.status}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-gray-600">
+                              <span className="truncate">
+                                Vistoriador: <strong>{v.vistoriadorNome || "-"}</strong>
+                              </span>
+                              {ocupadaPorOutraOS && osDona && (
+                                <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
+                                  🔒 Vinculada à OS #{osDona.numeroOS || "-"}
+                                </span>
+                              )}
+                              {!ocupadaPorOutraOS && osDona?.id === osVincularVistoria.id && (
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
+                                  ✓ Atual
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-gray-500 truncate" title={v.endereco}>
+                              📍 {v.endereco}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                  <p className="text-[10px] text-gray-500">
+                    * Cada vistoria só pode ficar vinculada a uma única OS por vez.
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-gray-50 border-t px-4 py-2.5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOsVincularVistoria(null)}
+                  disabled={salvandoVinculoVistoria}
+                  className="px-3 py-1.5 border border-gray-300 rounded bg-white text-gray-700 font-bold text-xs hover:bg-gray-100"
+                >
+                  Fechar
+                </button>
+                <button
+                  type="button"
+                  onClick={salvarVinculoVistoria}
+                  disabled={
+                    salvandoVinculoVistoria ||
+                    !vistoriaSelecionadaVinculo ||
+                    vistoriaSelecionadaVinculo === vistoriaAtual?.id
+                  }
+                  className="px-4 py-1.5 bg-teal-600 hover:bg-teal-700 disabled:bg-gray-300 text-white font-bold rounded text-xs transition"
+                >
+                  {salvandoVinculoVistoria ? "Vinculando..." : "Vincular Vistoria"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* POPUP: ARQUIVOS DA VISTORIA VINCULADA À OS */}
+      {osVincularVistoria && modalAnexosVistoriaVinculada && vistoriaVinculadaAtiva && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-[85]">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="bg-teal-50 border-b border-teal-200 px-4 py-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-bold text-teal-900 text-sm truncate">
+                  📂 Arquivos da Vistoria — {vistoriaVinculadaAtiva.cliente}
+                </h3>
+                <p className="text-[11px] text-teal-700 truncate">
+                  {formatarDataVistoriaBR(vistoriaVinculadaAtiva.data)}{" "}
+                  {vistoriaVinculadaAtiva.hora ? `às ${vistoriaVinculadaAtiva.hora}` : ""} •{" "}
+                  Vistoriador: {vistoriaVinculadaAtiva.vistoriadorNome || "-"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalAnexosVistoriaVinculada(false)}
+                className="text-red-500 font-bold text-xl px-1 hover:scale-110"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-2">
+              {anexosVistoriaVinculada.length === 0 ? (
+                <p className="text-xs text-gray-400 italic text-center py-8">
+                  Nenhum arquivo anexado nesta vistoria ainda.
+                </p>
+              ) : (
+                anexosVistoriaVinculada.map((arq) => {
+                  const ehImagem = /\.(png|jpe?g|gif|webp|bmp)$/i.test(arq.nome.trim());
+                  return (
+                    <div
+                      key={arq.id}
+                      className="flex items-center gap-2.5 bg-gray-50 border border-gray-200 rounded-lg p-2.5 text-xs"
+                    >
+                      {ehImagem ? (
+                        <a
+                          href={arq.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-11 h-11 rounded overflow-hidden border border-gray-300 bg-white shrink-0 block"
+                          title={`Abrir ${arq.nome}`}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={arq.url}
+                            alt={arq.nome}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                        </a>
+                      ) : (
+                        <div className="w-11 h-11 rounded border border-gray-200 bg-white flex items-center justify-center text-base shrink-0">
+                          📄
+                        </div>
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        <a
+                          href={arq.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-bold text-blue-600 hover:underline block truncate"
+                          title={arq.nome}
+                        >
+                          {arq.nome}
+                        </a>
+                        <p className="text-[10px] text-gray-500 mt-0.5">
+                          {arq.enviadoPor ? `Por: ${arq.enviadoPor} • ` : ""}
+                          {arq.data ? new Date(arq.data).toLocaleString("pt-BR") : ""}
+                        </p>
+                      </div>
+
+                      <a
+                        href={arq.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2 py-1 rounded font-bold text-[11px] whitespace-nowrap shrink-0"
+                      >
+                        Abrir ↗
+                      </a>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="bg-gray-50 border-t px-4 py-2.5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setModalAnexosVistoriaVinculada(false)}
+                className="px-4 py-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded text-xs transition"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONTROLE DE VISTORIAS */}
+      <VistoriasModal
+        aberto={vistoriasModal}
+        onFechar={() => setVistoriasModal(false)}
+        vistorias={listaVistorias}
+        vistoriadores={listaVistoriadores}
+        principiosCalculo={principiosCalculo}
+        onPrincipiosAtualizados={setPrincipiosCalculo}
+        erroPermissao={erroPermissaoVistorias}
+      />
 
     </div>
   );

@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "firebase": "^13.3.0",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"
