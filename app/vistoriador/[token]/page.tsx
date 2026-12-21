@@ -14,15 +14,18 @@ import {
   deleteObject,
   getDownloadURL,
   ref,
-  uploadBytes,
+  uploadBytesResumable,
 } from "firebase/storage";
 import {
   AnexoVistoria,
   DadosVistoriadorPublico,
+  MAX_TAMANHO_ANEXO_VISTORIA_BYTES,
+  MAX_TAMANHO_ANEXO_VISTORIA_LABEL,
   STATUS_VISTORIA,
   VistoriaPublicaItem,
   formatarDataVistoriaBR,
   formatarMoedaVistoria,
+  formatarTamanhoArquivo,
   getStatusVistoriaClasses,
   parseKmVistoria,
   parseMonetarioVistoria,
@@ -44,13 +47,6 @@ const formatarLinkWhatsApp = (telefone: string): string | null => {
   if (digitos.length < 10) return null;
   const comDdi = digitos.startsWith("55") ? digitos : `55${digitos}`;
   return `https://wa.me/${comDdi}`;
-};
-
-const formatarTamanhoArquivo = (bytes?: number): string => {
-  if (!bytes || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
 const isArquivoImagem = (nome: string): boolean => {
@@ -81,6 +77,7 @@ function VistoriadorConteudo() {
   const [arquivosSelecionados, setArquivosSelecionados] = useState<File[]>([]);
   const [enviandoAnexos, setEnviandoAnexos] = useState(false);
   const [progressoUpload, setProgressoUpload] = useState("");
+  const [percentualUpload, setPercentualUpload] = useState<number>(0);
   const [excluindoAnexoId, setExcluindoAnexoId] = useState<string | null>(null);
   const [mensagemAnexo, setMensagemAnexo] = useState<{
     tipo: "sucesso" | "erro";
@@ -144,6 +141,7 @@ function VistoriadorConteudo() {
     setModoModalAnexo(modo);
     setArquivosSelecionados([]);
     setProgressoUpload("");
+    setPercentualUpload(0);
     setMensagemAnexo(null);
     if (inputArquivosRef.current) inputArquivosRef.current.value = "";
   };
@@ -153,6 +151,7 @@ function VistoriadorConteudo() {
     setVistoriaAnexoAtiva(null);
     setArquivosSelecionados([]);
     setProgressoUpload("");
+    setPercentualUpload(0);
     setMensagemAnexo(null);
     if (inputArquivosRef.current) inputArquivosRef.current.value = "";
   };
@@ -164,20 +163,48 @@ function VistoriadorConteudo() {
 
     setEnviandoAnexos(true);
     setMensagemAnexo(null);
+    setPercentualUpload(0);
     let enviadosComSucesso = 0;
 
     try {
       for (let i = 0; i < arquivosSelecionados.length; i++) {
         const arquivo = arquivosSelecionados[i];
+        if (arquivo.size > MAX_TAMANHO_ANEXO_VISTORIA_BYTES) {
+          throw new Error(
+            `O arquivo "${arquivo.name}" excede o limite máximo de ${MAX_TAMANHO_ANEXO_VISTORIA_LABEL} por arquivo.`
+          );
+        }
+
+        setPercentualUpload(0);
         setProgressoUpload(
-          `Enviando ${i + 1} de ${arquivosSelecionados.length}...`
+          `Enviando ${i + 1} de ${arquivosSelecionados.length} (0%)...`
         );
 
         const nomeLimpo = arquivo.name.replace(/[^\w.\-()\s]/g, "_");
         const storagePath = `anexos_vistorias/${token}/${vistoriaAnexoAtiva.id}/${Date.now()}_${i}_${nomeLimpo}`;
         const storageRef = ref(storage, storagePath);
 
-        await uploadBytes(storageRef, arquivo);
+        await new Promise<void>((resolve, reject) => {
+          const uploadTask = uploadBytesResumable(storageRef, arquivo);
+          uploadTask.on(
+            "state_changed",
+            (snapshot) => {
+              const pct =
+                snapshot.totalBytes > 0
+                  ? Math.round(
+                      (snapshot.bytesTransferred / snapshot.totalBytes) * 100
+                    )
+                  : 0;
+              setPercentualUpload(pct);
+              setProgressoUpload(
+                `Enviando ${i + 1} de ${arquivosSelecionados.length} (${pct}%)...`
+              );
+            },
+            (err) => reject(err),
+            () => resolve()
+          );
+        });
+
         const url = await getDownloadURL(storageRef);
 
         await addDoc(collection(db, "vistoriador_publico", token, "anexos"), {
@@ -204,16 +231,22 @@ function VistoriadorConteudo() {
       });
     } catch (error) {
       console.error("Erro ao enviar anexos da vistoria:", error);
+      const detalhe =
+        error instanceof Error && error.message.includes("excede o limite")
+          ? error.message
+          : null;
       setMensagemAnexo({
         tipo: "erro",
         texto:
-          enviadosComSucesso > 0
+          detalhe ||
+          (enviadosComSucesso > 0
             ? `${enviadosComSucesso} arquivo(s) enviado(s), mas ocorreu um erro nos demais. Verifique sua conexão ou as regras do Firebase.`
-            : "Não foi possível enviar os arquivos. Verifique sua conexão ou se as regras do Firebase Storage e Firestore foram publicadas.",
+            : "Não foi possível enviar os arquivos. Verifique sua conexão ou se as regras do Firebase Storage e Firestore foram publicadas."),
       });
     } finally {
       setEnviandoAnexos(false);
       setProgressoUpload("");
+      setPercentualUpload(0);
     }
   };
 
@@ -639,10 +672,26 @@ function VistoriadorConteudo() {
                           ? Array.from(e.target.files)
                           : [];
                         if (novos.length > 0) {
-                          setArquivosSelecionados((prev) => [
-                            ...prev,
-                            ...novos,
-                          ]);
+                          const grandes = novos.filter(
+                            (f) => f.size > MAX_TAMANHO_ANEXO_VISTORIA_BYTES
+                          );
+                          const validos = novos.filter(
+                            (f) => f.size <= MAX_TAMANHO_ANEXO_VISTORIA_BYTES
+                          );
+                          if (grandes.length > 0) {
+                            setMensagemAnexo({
+                              tipo: "erro",
+                              texto: `Arquivo(s) acima do limite de ${MAX_TAMANHO_ANEXO_VISTORIA_LABEL} ignorado(s): ${grandes
+                                .map((f) => f.name)
+                                .join(", ")}`,
+                            });
+                          }
+                          if (validos.length > 0) {
+                            setArquivosSelecionados((prev) => [
+                              ...prev,
+                              ...validos,
+                            ]);
+                          }
                         }
                         if (inputArquivosRef.current) {
                           inputArquivosRef.current.value = "";
@@ -650,6 +699,23 @@ function VistoriadorConteudo() {
                       }}
                       className="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white text-black file:mr-3 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:font-bold file:bg-teal-100 file:text-teal-900 hover:file:bg-teal-200"
                     />
+                    <p className="text-[11px] text-slate-500">
+                      Limite máximo: <strong>{MAX_TAMANHO_ANEXO_VISTORIA_LABEL}</strong> por arquivo enviado.
+                    </p>
+
+                    {enviandoAnexos && (
+                      <div className="space-y-1">
+                        <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                          <div
+                            className="bg-teal-600 h-2 transition-all duration-200"
+                            style={{ width: `${percentualUpload}%` }}
+                          />
+                        </div>
+                        <p className="text-[11px] text-teal-800 font-semibold text-center">
+                          {progressoUpload || "Enviando arquivos..."}
+                        </p>
+                      </div>
+                    )}
 
                     {arquivosSelecionados.length > 0 && (
                       <div className="bg-white border border-teal-200 rounded-lg p-2 space-y-1.5 max-h-40 overflow-y-auto">

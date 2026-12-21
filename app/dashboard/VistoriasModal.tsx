@@ -15,10 +15,12 @@ import {
   deleteObject,
   getDownloadURL,
   ref,
-  uploadBytes,
+  uploadBytesResumable,
 } from "firebase/storage";
 import {
   AnexoVistoria,
+  MAX_TAMANHO_ANEXO_VISTORIA_BYTES,
+  MAX_TAMANHO_ANEXO_VISTORIA_LABEL,
   PRINCIPIOS_CALCULO_INICIAL,
   PrincipiosCalculoVistoria,
   STATUS_VISTORIA,
@@ -254,15 +256,40 @@ export default function VistoriasModal({
     try {
       for (let i = 0; i < arquivosAdminFila.length; i++) {
         const arquivo = arquivosAdminFila[i];
+        if (arquivo.size > MAX_TAMANHO_ANEXO_VISTORIA_BYTES) {
+          alert(
+            `O arquivo "${arquivo.name}" excede o limite máximo de ${MAX_TAMANHO_ANEXO_VISTORIA_LABEL} por arquivo.`
+          );
+          continue;
+        }
         setProgressoAnexoAdmin(
-          `Enviando ${i + 1} de ${arquivosAdminFila.length}...`
+          `Enviando ${i + 1} de ${arquivosAdminFila.length} (0%)...`
         );
 
         const nomeLimpo = arquivo.name.replace(/[^\w.\-()\s]/g, "_");
         const storagePath = `anexos_vistorias/${tok}/${vistoriaAnexosModal.id}/${Date.now()}_${i}_${nomeLimpo}`;
         const storageRef = ref(storage, storagePath);
 
-        await uploadBytes(storageRef, arquivo);
+        await new Promise<void>((resolve, reject) => {
+          const uploadTask = uploadBytesResumable(storageRef, arquivo);
+          uploadTask.on(
+            "state_changed",
+            (snapshot) => {
+              const pct =
+                snapshot.totalBytes > 0
+                  ? Math.round(
+                      (snapshot.bytesTransferred / snapshot.totalBytes) * 100
+                    )
+                  : 0;
+              setProgressoAnexoAdmin(
+                `Enviando ${i + 1} de ${arquivosAdminFila.length} (${pct}%)...`
+              );
+            },
+            (err) => reject(err),
+            () => resolve()
+          );
+        });
+
         const url = await getDownloadURL(storageRef);
 
         await addDoc(collection(db, "vistoriador_publico", tok, "anexos"), {

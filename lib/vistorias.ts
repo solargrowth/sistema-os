@@ -68,6 +68,19 @@ export interface VistoriaPublicaItem {
   valorTotal: string;
 }
 
+export const MAX_TAMANHO_ANEXO_VISTORIA_BYTES = 1024 * 1024 * 1024; // 1 GB por arquivo
+export const MAX_TAMANHO_ANEXO_VISTORIA_LABEL = "1 GB";
+
+export const formatarTamanhoArquivo = (bytes?: number): string => {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+};
+
 export interface AnexoVistoria {
   id: string;
   vistoriaId: string;
