@@ -9,6 +9,7 @@ import {
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 import VistoriasModal from "./VistoriasModal";
+import PrestadoresModal, { type ItemVencimentoPS } from "./PrestadoresModal";
 import {
   PRINCIPIOS_CALCULO_INICIAL,
   formatarDataVistoriaBR,
@@ -19,6 +20,12 @@ import {
   type Vistoria,
   type Vistoriador,
 } from "../../lib/vistorias";
+import {
+  mascaraTelefonePontos,
+  montarObrasPublicasDoPrestador,
+  sincronizarPrestadorPublico,
+  type PrestadorServico,
+} from "../../lib/prestadores";
 
 // Grades atualizadas (sem "Pré Contrato Vist.")
 const ETAPAS = [
@@ -181,12 +188,16 @@ export default function Dashboard() {
   const [instModal, setInstModal] = useState(false);
   const [vencModal, setVencModal] = useState<"PS" | "US" | "CA" | null>(null);
   const [vistoriasModal, setVistoriasModal] = useState(false);
+  const [prestadoresModal, setPrestadoresModal] = useState(false);
   const [listaVistorias, setListaVistorias] = useState<Vistoria[]>([]);
   const [listaVistoriadores, setListaVistoriadores] = useState<Vistoriador[]>([]);
+  const [listaPrestadores, setListaPrestadores] = useState<PrestadorServico[]>([]);
   const [principiosCalculo, setPrincipiosCalculo] = useState<PrincipiosCalculoVistoria>(
     PRINCIPIOS_CALCULO_INICIAL
   );
   const [erroPermissaoVistorias, setErroPermissaoVistorias] = useState<string | null>(null);
+  const [erroPermissaoPrestadores, setErroPermissaoPrestadores] = useState<string | null>(null);
+  const prestadoresSyncHashRef = useRef<Map<string, string>>(new Map());
 
   // Filtros por Instalador nos Modais
   const [filtroInstaladorInst, setFiltroInstaladorInst] = useState("TODOS");
@@ -200,7 +211,7 @@ export default function Dashboard() {
   const [senhaExclusao, setSenhaExclusao] = useState("");
   
   const valorInicialOS = {
-    cliente: "", endereco: "", clienteFinal: "", dataInstalacao: "", instalador: "", vistoriador: "", obs: "",
+    cliente: "", endereco: "", clienteFinal: "", dataInstalacao: "", instalador: "", prestadorId: "", telefone: "", vistoriador: "", obs: "",
     modulos: "", inversor: "", notaTecnica: "", receita: "",
     valorCA: "", caCheck: false, caCheck1: false, caCheck2: false, dataCA1: "", dataCA2: "",
     valorPS: "", psCheck1: false, psCheck2: false, dataPS1: "", dataPS2: "",
@@ -272,16 +283,19 @@ export default function Dashboard() {
     let unsubOS: (() => void) | null = null;
     let unsubVistorias: (() => void) | null = null;
     let unsubVistoriadores: (() => void) | null = null;
+    let unsubPrestadores: (() => void) | null = null;
     let unsubConfigVistorias: (() => void) | null = null;
 
     const limparListeners = () => {
       unsubOS?.();
       unsubVistorias?.();
       unsubVistoriadores?.();
+      unsubPrestadores?.();
       unsubConfigVistorias?.();
       unsubOS = null;
       unsubVistorias = null;
       unsubVistoriadores = null;
+      unsubPrestadores = null;
       unsubConfigVistorias = null;
     };
 
@@ -292,6 +306,7 @@ export default function Dashboard() {
       }
 
       setErroPermissaoVistorias(null);
+      setErroPermissaoPrestadores(null);
 
       unsubOS = onSnapshot(
         collection(db, "ordens_servico"),
@@ -381,6 +396,25 @@ export default function Dashboard() {
           console.warn("Aviso ao ler configuracoes_vistorias:", error.message);
         }
       );
+
+      unsubPrestadores = onSnapshot(
+        collection(db, "prestadores_servico"),
+        (snapshot) => {
+          const registros = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PrestadorServico, "id">),
+          }));
+          setListaPrestadores(registros);
+        },
+        (error) => {
+          console.warn("Erro ao ler prestadores_servico:", error.message);
+          if (error.code === "permission-denied") {
+            setErroPermissaoPrestadores(
+              "Sem permissão no Firestore para ler 'prestadores_servico'. Publique as regras das novas coleções no Console do Firebase."
+            );
+          }
+        }
+      );
     });
 
     return () => {
@@ -388,6 +422,37 @@ export default function Dashboard() {
       limparListeners();
     };
   }, []);
+
+  // Mantém o espelho público de cada Prestador de Serviços sincronizado sempre que OS, vistorias ou prestadores mudarem
+  useEffect(() => {
+    if (!auth.currentUser || listaPrestadores.length === 0) return;
+
+    listaPrestadores.forEach((ps) => {
+      if (!ps.tokenAcompanhamento) return;
+      const obras = montarObrasPublicasDoPrestador(
+        ps,
+        listaOS,
+        listaVistorias,
+        listaVistoriadores
+      );
+      const assinatura = JSON.stringify({
+        nome: ps.nome,
+        telefone: ps.telefone || "",
+        obras,
+      });
+      if (prestadoresSyncHashRef.current.get(ps.tokenAcompanhamento) !== assinatura) {
+        prestadoresSyncHashRef.current.set(ps.tokenAcompanhamento, assinatura);
+        sincronizarPrestadorPublico(
+          ps,
+          listaOS,
+          listaVistorias,
+          listaVistoriadores
+        ).catch((err) => {
+          console.warn("Aviso ao sincronizar prestador_publico:", err?.message || err);
+        });
+      }
+    });
+  }, [listaPrestadores, listaOS, listaVistorias, listaVistoriadores]);
 
   // Garante que a OS possua um token e dataCriacao fixa, abrindo o modal com o link público
   const abrirLinkCliente = async (os: any) => {
@@ -1014,10 +1079,10 @@ export default function Dashboard() {
       if (tipo === "PS") {
         const metadePS = formatarMoedaBR(parseMonetario(os.valorPS) / 2);
         if (os.dataPS1 && !os.psCheck1) {
-          itens.push({ id: os.id, numeroOS: os.numeroOS, cliente: os.cliente, clienteFinal: os.clienteFinal || "-", instalador: os.instalador || "", vistoriador: os.vistoriador || "-", etapa: os.etapa, valorParcela: metadePS, valorTotal: formatarMoedaBR(parseMonetario(os.valorPS)), dataVenc: os.dataPS1, parcela: "1ª Parcela (50%)", campoCheck: "psCheck1", valorCheckAtual: !!os.psCheck1 });
+          itens.push({ id: os.id, numeroOS: os.numeroOS, cliente: os.cliente, clienteFinal: os.clienteFinal || "-", instalador: os.instalador || "", telefone: os.telefone || "-", vistoriador: os.vistoriador || "-", etapa: os.etapa, valorParcela: metadePS, valorTotal: formatarMoedaBR(parseMonetario(os.valorPS)), dataVenc: os.dataPS1, parcela: "1ª Parcela (50%)", campoCheck: "psCheck1", valorCheckAtual: !!os.psCheck1 });
         }
         if (os.dataPS2 && !os.psCheck2) {
-          itens.push({ id: os.id, numeroOS: os.numeroOS, cliente: os.cliente, clienteFinal: os.clienteFinal || "-", instalador: os.instalador || "", vistoriador: os.vistoriador || "-", etapa: os.etapa, valorParcela: metadePS, valorTotal: formatarMoedaBR(parseMonetario(os.valorPS)), dataVenc: os.dataPS2, parcela: "2ª Parcela (50%)", campoCheck: "psCheck2", valorCheckAtual: !!os.psCheck2 });
+          itens.push({ id: os.id, numeroOS: os.numeroOS, cliente: os.cliente, clienteFinal: os.clienteFinal || "-", instalador: os.instalador || "", telefone: os.telefone || "-", vistoriador: os.vistoriador || "-", etapa: os.etapa, valorParcela: metadePS, valorTotal: formatarMoedaBR(parseMonetario(os.valorPS)), dataVenc: os.dataPS2, parcela: "2ª Parcela (50%)", campoCheck: "psCheck2", valorCheckAtual: !!os.psCheck2 });
         }
       } else if (tipo === "US") {
         const metadeUS = formatarMoedaBR(parseMonetario(os.valorUS) / 2);
@@ -1046,6 +1111,7 @@ export default function Dashboard() {
   };
 
   const vencimentosAbertosBase = getVencimentosAbertosBase(vencModal);
+  const vencimentosPSLista: ItemVencimentoPS[] = getVencimentosAbertosBase("PS");
 
   const instaladoresDisponiveisVenc = Array.from(
     new Set(
@@ -1073,6 +1139,7 @@ export default function Dashboard() {
           os.clienteFinal || "",
           os.endereco || "",
           os.instalador || "",
+          os.telefone || "",
           os.vistoriador || "",
           os.obs || "",
           os.modulos || "",
@@ -1145,7 +1212,8 @@ export default function Dashboard() {
 
         {expandido && (
           <div className="mt-2 pt-2 border-t border-gray-100 text-gray-700 space-y-[2px] bg-gray-50 p-1 rounded">
-            {os.vistoriador && <p><span className="font-semibold">Vistoriador:</span> {os.vistoriador}</p>}
+            {os.telefone && <p><span className="font-semibold">Telefone:</span> {os.telefone}</p>}
+            {!os.telefone && os.vistoriador && <p><span className="font-semibold">Vistoriador:</span> {os.vistoriador}</p>}
             <p><span className="font-semibold">Módulos:</span> {os.modulos}</p>
             <p><span className="font-semibold">Inversor:</span> {os.inversor}</p>
             <p><span className="font-semibold">Nota Técnica:</span> {os.notaTecnica}</p>
@@ -1292,8 +1360,8 @@ export default function Dashboard() {
             📅 Prox. Instalações
           </button>
 
-          <button onClick={() => { setFiltroInstaladorVenc("TODOS"); setVencModal("PS"); }} className="bg-amber-100 text-amber-900 border border-amber-300 px-2 py-1.5 rounded text-[11px] hover:bg-amber-200 font-bold flex items-center gap-1 shadow-sm transition whitespace-nowrap">
-            ⏳ Venc. PS
+          <button onClick={() => setPrestadoresModal(true)} className="bg-amber-100 text-amber-900 border border-amber-300 px-2 py-1.5 rounded text-[11px] hover:bg-amber-200 font-bold flex items-center gap-1 shadow-sm transition whitespace-nowrap">
+            🛠️ P. Serviços
           </button>
 
           <button onClick={() => { setFiltroInstaladorVenc("TODOS"); setVencModal("US"); }} className="bg-sky-100 text-sky-900 border border-sky-300 px-2 py-1.5 rounded text-[11px] hover:bg-sky-200 font-bold flex items-center gap-1 shadow-sm transition whitespace-nowrap">
@@ -1622,7 +1690,7 @@ export default function Dashboard() {
                           <p className="truncate"><span className="font-semibold">Cliente Final:</span> {os.clienteFinal || "-"}</p>
                           <p className="truncate"><span className="font-semibold">Endereço:</span> {os.endereco || "-"}</p>
                           <p><span className="font-semibold">Instalador:</span> {os.instalador || "-"}</p>
-                          <p><span className="font-semibold">Vistoriador:</span> {os.vistoriador || "-"}</p>
+                          <p><span className="font-semibold">Telefone:</span> {os.telefone || "-"}</p>
                           <p><span className="font-semibold">Data Inst.:</span> {os.dataInstalacao ? new Date(os.dataInstalacao + "T12:00:00").toLocaleDateString("pt-BR") : "-"}</p>
                           <p><span className="font-semibold">Equip.:</span> {[os.modulos, os.inversor].filter(Boolean).join(" | ") || "-"}</p>
                         </div>
@@ -1891,8 +1959,55 @@ export default function Dashboard() {
                 <input required placeholder="Endereço (Obrigatório)" className="border p-1.5 rounded text-black" value={novaOS.endereco} onChange={e => setNovaOS({...novaOS, endereco: e.target.value})} />
                 <input placeholder="Cliente Final" className="border p-1.5 rounded text-black" value={novaOS.clienteFinal} onChange={e => setNovaOS({...novaOS, clienteFinal: e.target.value})} />
                 <input type="date" title="Data de Instalação" className="border p-1.5 rounded text-black" value={novaOS.dataInstalacao} onChange={e => setNovaOS({...novaOS, dataInstalacao: e.target.value})} />
-                <input placeholder="Instalador" className="border p-1.5 rounded text-black" value={novaOS.instalador} onChange={e => setNovaOS({...novaOS, instalador: e.target.value})} />
-                <input placeholder="Vistoriador" className="border p-1.5 rounded text-black" value={novaOS.vistoriador || ""} onChange={e => setNovaOS({...novaOS, vistoriador: e.target.value})} />
+                {listaPrestadores.length > 0 ? (
+                  <select
+                    title="Prestador de Serviços (Instalador)"
+                    className="border p-1.5 rounded text-black bg-white"
+                    value={novaOS.prestadorId || (listaPrestadores.find((p) => p.nome.trim().toLowerCase() === (novaOS.instalador || "").trim().toLowerCase())?.id ?? (novaOS.instalador ? `__legado__:${novaOS.instalador}` : ""))}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) {
+                        setNovaOS({ ...novaOS, instalador: "", prestadorId: "" });
+                      } else if (val.startsWith("__legado__:")) {
+                        setNovaOS({ ...novaOS, instalador: val.replace("__legado__:", ""), prestadorId: "" });
+                      } else {
+                        const ps = listaPrestadores.find((p) => p.id === val);
+                        setNovaOS({
+                          ...novaOS,
+                          instalador: ps?.nome || "",
+                          prestadorId: ps?.id || "",
+                        });
+                      }
+                    }}
+                  >
+                    <option value="">Instalador / Prestador de Serviços</option>
+                    {novaOS.instalador &&
+                      !listaPrestadores.some(
+                        (p) => p.nome.trim().toLowerCase() === novaOS.instalador.trim().toLowerCase()
+                      ) && (
+                        <option value={`__legado__:${novaOS.instalador}`}>
+                          {novaOS.instalador} (atual)
+                        </option>
+                      )}
+                    {[...listaPrestadores]
+                      .sort((a, b) => a.nome.localeCompare(b.nome))
+                      .map((ps) => (
+                        <option key={ps.id} value={ps.id}>
+                          {ps.nome}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <input placeholder="Instalador" className="border p-1.5 rounded text-black" value={novaOS.instalador} onChange={e => setNovaOS({...novaOS, instalador: e.target.value, prestadorId: ""})} />
+                )}
+                <input
+                  type="tel"
+                  maxLength={13}
+                  placeholder="Telefone (XX.XXXXX.XXXX)"
+                  className="border p-1.5 rounded text-black"
+                  value={novaOS.telefone || ""}
+                  onChange={e => setNovaOS({ ...novaOS, telefone: mascaraTelefonePontos(e.target.value) })}
+                />
                 <input placeholder="Módulos" className="border p-1.5 rounded text-black" value={novaOS.modulos} onChange={e => setNovaOS({...novaOS, modulos: e.target.value})} />
                 <input placeholder="Inversor" className="border p-1.5 rounded text-black" value={novaOS.inversor} onChange={e => setNovaOS({...novaOS, inversor: e.target.value})} />
                 <input placeholder="Nota Técnica" className="border p-1.5 rounded md:col-span-2 text-black" value={novaOS.notaTecnica} onChange={e => setNovaOS({...novaOS, notaTecnica: e.target.value})} />
@@ -2530,6 +2645,19 @@ export default function Dashboard() {
         principiosCalculo={principiosCalculo}
         onPrincipiosAtualizados={setPrincipiosCalculo}
         erroPermissao={erroPermissaoVistorias}
+      />
+
+      {/* MODAL: PRESTADORES DE SERVIÇOS (P. SERVIÇOS) + VENC. PS */}
+      <PrestadoresModal
+        aberto={prestadoresModal}
+        onFechar={() => setPrestadoresModal(false)}
+        prestadores={listaPrestadores}
+        listaOS={listaOS}
+        listaVistorias={listaVistorias}
+        listaVistoriadores={listaVistoriadores}
+        vencimentosPS={vencimentosPSLista}
+        onMarcarPago={toggleCheckboxCard}
+        erroPermissao={erroPermissaoPrestadores}
       />
 
     </div>
