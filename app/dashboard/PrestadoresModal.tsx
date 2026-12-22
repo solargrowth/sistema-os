@@ -11,6 +11,7 @@ import {
 } from "firebase/firestore";
 import { gerarTokenSeguro, type Vistoria, type Vistoriador } from "../../lib/vistorias";
 import {
+  etapaVisivelParaPrestador,
   mascaraTelefonePontos,
   osPertenceAoPrestador,
   sincronizarPrestadorPublico,
@@ -427,9 +428,11 @@ export default function PrestadoresModal({
                       )}
                     </div>
                     <p className="text-[11px] text-gray-500 mt-1">
-                      Pelo link, o prestador visualiza todas as obras atribuídas
-                      a ele (cliente, telefone, endereço, data de instalação,
-                      módulos, inversor) e os anexos da vistoria vinculada à OS.
+                      Pelo link, o prestador visualiza as obras atribuídas a ele
+                      nas etapas <strong>Aguardando Instalação</strong> e{" "}
+                      <strong>Adiada</strong> (cliente, telefone, endereço, data
+                      de instalação, módulos, inversor) e os anexos da vistoria
+                      vinculada à OS.
                     </p>
                   </div>
                 </div>
@@ -471,8 +474,10 @@ export default function PrestadoresModal({
                   </thead>
                   <tbody className="bg-white">
                     {prestadoresOrdenados.map((ps) => {
-                      const qtdObras = listaOS.filter((os) =>
-                        osPertenceAoPrestador(os, ps)
+                      const qtdObras = listaOS.filter(
+                        (os) =>
+                          osPertenceAoPrestador(os, ps) &&
+                          etapaVisivelParaPrestador(os.etapa)
                       ).length;
                       const url = montarUrlPrestador(ps.tokenAcompanhamento);
 

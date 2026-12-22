@@ -23,10 +23,11 @@ import {
   formatarTamanhoArquivo,
   type AnexoVistoria,
 } from "../../../lib/vistorias";
-import type {
-  AnexoObraPrestador,
-  DadosPrestadorPublico,
-  ObraPublicaPrestador,
+import {
+  etapaVisivelParaPrestador,
+  type AnexoObraPrestador,
+  type DadosPrestadorPublico,
+  type ObraPublicaPrestador,
 } from "../../../lib/prestadores";
 
 function TelaCarregamento() {
@@ -80,7 +81,7 @@ function PrestadorConteudo() {
   const [carregando, setCarregando] = useState(() => Boolean(token));
   const [naoEncontrado, setNaoEncontrado] = useState(() => !token);
   const [filtroGrupo, setFiltroGrupo] = useState<
-    "TODAS" | "ATIVAS" | "FINALIZADAS"
+    "TODAS" | "AGUARDANDO" | "ADIADA"
   >("TODAS");
 
   // Anexos das vistorias vinculadas às obras (em tempo real)
@@ -361,29 +362,49 @@ function PrestadorConteudo() {
     );
   };
 
+  const obrasVisiveis = useMemo(() => {
+    return (dados?.obras || []).filter((o) =>
+      etapaVisivelParaPrestador(o.etapa)
+    );
+  }, [dados]);
+
   const obrasFiltradas = useMemo(() => {
-    const lista = dados?.obras || [];
-    if (filtroGrupo === "ATIVAS") {
-      return lista.filter(
-        (o) => o.etapa !== "Finalizada" && o.etapa !== "Cancelada"
+    if (filtroGrupo === "AGUARDANDO") {
+      return obrasVisiveis.filter(
+        (o) =>
+          (o.etapa || "")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .trim()
+            .toLowerCase() === "aguardando instalacao"
       );
     }
-    if (filtroGrupo === "FINALIZADAS") {
-      return lista.filter((o) => o.etapa === "Finalizada");
+    if (filtroGrupo === "ADIADA") {
+      return obrasVisiveis.filter(
+        (o) => (o.etapa || "").trim().toLowerCase() === "adiada"
+      );
     }
-    return lista;
-  }, [dados, filtroGrupo]);
+    return obrasVisiveis;
+  }, [obrasVisiveis, filtroGrupo]);
 
   const contadores = useMemo(() => {
-    const lista = dados?.obras || [];
+    const aguardando = obrasVisiveis.filter(
+      (o) =>
+        (o.etapa || "")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .trim()
+          .toLowerCase() === "aguardando instalacao"
+    ).length;
+    const adiadas = obrasVisiveis.filter(
+      (o) => (o.etapa || "").trim().toLowerCase() === "adiada"
+    ).length;
     return {
-      todas: lista.length,
-      ativas: lista.filter(
-        (o) => o.etapa !== "Finalizada" && o.etapa !== "Cancelada"
-      ).length,
-      finalizadas: lista.filter((o) => o.etapa === "Finalizada").length,
+      todas: obrasVisiveis.length,
+      aguardando,
+      adiadas,
     };
-  }, [dados]);
+  }, [obrasVisiveis]);
 
   if (carregando) {
     return <TelaCarregamento />;
@@ -451,25 +472,25 @@ function PrestadorConteudo() {
             </button>
             <button
               type="button"
-              onClick={() => setFiltroGrupo("ATIVAS")}
+              onClick={() => setFiltroGrupo("AGUARDANDO")}
               className={`px-3 py-1.5 rounded-lg font-bold border transition ${
-                filtroGrupo === "ATIVAS"
+                filtroGrupo === "AGUARDANDO"
+                  ? "bg-violet-700 text-white border-violet-700"
+                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              Aguardando Instalação ({contadores.aguardando})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFiltroGrupo("ADIADA")}
+              className={`px-3 py-1.5 rounded-lg font-bold border transition ${
+                filtroGrupo === "ADIADA"
                   ? "bg-amber-700 text-white border-amber-700"
                   : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
               }`}
             >
-              Em Andamento ({contadores.ativas})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFiltroGrupo("FINALIZADAS")}
-              className={`px-3 py-1.5 rounded-lg font-bold border transition ${
-                filtroGrupo === "FINALIZADAS"
-                  ? "bg-emerald-700 text-white border-emerald-700"
-                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-              }`}
-            >
-              Finalizadas ({contadores.finalizadas})
+              Adiada ({contadores.adiadas})
             </button>
           </div>
         </div>

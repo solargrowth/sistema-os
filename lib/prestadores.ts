@@ -76,6 +76,21 @@ export const mascaraTelefonePontos = (valor: string): string => {
   return `${digitos.slice(0, 2)}.${digitos.slice(2, 7)}.${digitos.slice(7)}`;
 };
 
+export const ETAPAS_VISIVEIS_PRESTADOR = [
+  "Aguardando Instalação",
+  "Adiada",
+] as const;
+
+export const etapaVisivelParaPrestador = (etapa?: string): boolean => {
+  if (!etapa) return false;
+  const normalizada = etapa
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+  return normalizada === "aguardando instalacao" || normalizada === "adiada";
+};
+
 export const osPertenceAoPrestador = (
   os: OSResumoParaPrestador,
   prestador: PrestadorServico
@@ -95,7 +110,11 @@ export const montarObrasPublicasDoPrestador = (
   listaVistoriadores: Vistoriador[]
 ): ObraPublicaPrestador[] => {
   return listaOS
-    .filter((os) => osPertenceAoPrestador(os, prestador))
+    .filter(
+      (os) =>
+        osPertenceAoPrestador(os, prestador) &&
+        etapaVisivelParaPrestador(os.etapa)
+    )
     .map((os) => {
       const vistoriaVinculada =
         (os.vistoriaId
