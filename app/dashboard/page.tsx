@@ -175,6 +175,7 @@ export default function Dashboard() {
   const [salvandoVinculoVistoria, setSalvandoVinculoVistoria] = useState(false);
   const [anexosVistoriaVinculada, setAnexosVistoriaVinculada] = useState<AnexoVistoria[]>([]);
   const [modalAnexosVistoriaVinculada, setModalAnexosVistoriaVinculada] = useState(false);
+  const [modalAnexosPrestadorNoVinculo, setModalAnexosPrestadorNoVinculo] = useState(false);
   const [anexosPrestadorDaOS, setAnexosPrestadorDaOS] = useState<AnexoObraPrestador[]>([]);
   const [excluindoAnexoPrestadorId, setExcluindoAnexoPrestadorId] = useState<string | null>(null);
   const [osLinkModal, setOsLinkModal] = useState<{ os: any; url: string; copiado: boolean } | null>(null);
@@ -614,6 +615,7 @@ export default function Dashboard() {
     setVistoriaSelecionadaVinculo(atual?.id || "");
     setBuscaVistoriaVinculo("");
     setModalAnexosVistoriaVinculada(false);
+    setModalAnexosPrestadorNoVinculo(false);
   };
 
   // Ouve em tempo real os anexos da vistoria vinculada à OS aberta no popup do carro
@@ -654,10 +656,11 @@ export default function Dashboard() {
     };
   }, [vistoriaVinculadaAtivaId, tokenVistoriaVinculadaAtiva]);
 
-  // Ouve em tempo real os anexos enviados pelo Prestador de Serviços para a OS aberta no popup de Anexos
-  const osAnexosId = osAnexos?.id || "";
-  const prestadorDaOSAnexos = osAnexos
-    ? listaPrestadores.find((ps) => osPertenceAoPrestador(osAnexos, ps)) || null
+  // Ouve em tempo real os anexos enviados pelo Prestador de Serviços para a OS aberta (Anexos ou Vincular Vistoria)
+  const osParaAnexosPrestador = osAnexos || osVincularVistoria;
+  const osAnexosId = osParaAnexosPrestador?.id || "";
+  const prestadorDaOSAnexos = osParaAnexosPrestador
+    ? listaPrestadores.find((ps) => osPertenceAoPrestador(osParaAnexosPrestador, ps)) || null
     : null;
   const tokenPrestadorDaOSAnexos = prestadorDaOSAnexos?.tokenAcompanhamento || "";
 
@@ -2523,6 +2526,19 @@ export default function Dashboard() {
                             </span>
                           )}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setModalAnexosPrestadorNoVinculo(true)}
+                          className="w-full justify-center text-[11px] font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-2 py-0.5 rounded whitespace-nowrap flex items-center gap-1 transition"
+                          title="Ver arquivos anexados pelo prestador de serviços"
+                        >
+                          <span>Arq. PS</span>
+                          {anexosPrestadorDaOS.length > 0 && (
+                            <span className="text-[10px] font-black">
+                              ({anexosPrestadorDaOS.length})
+                            </span>
+                          )}
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -2732,6 +2748,120 @@ export default function Dashboard() {
                 type="button"
                 onClick={() => setModalAnexosVistoriaVinculada(false)}
                 className="px-4 py-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded text-xs transition"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP: ARQUIVOS ANEXADOS PELO PRESTADOR DE SERVIÇOS NA OS */}
+      {osVincularVistoria && modalAnexosPrestadorNoVinculo && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-[85]">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="bg-amber-50 border-b border-amber-200 px-4 py-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-bold text-amber-950 text-sm truncate">
+                  🛠️ Arquivos do Prestador — OS #{osVincularVistoria.numeroOS || "-"}
+                </h3>
+                <p className="text-[11px] text-amber-800 truncate">
+                  Cliente: {osVincularVistoria.cliente} • Prestador:{" "}
+                  {prestadorDaOSAnexos?.nome || osVincularVistoria.instalador || "-"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalAnexosPrestadorNoVinculo(false)}
+                className="text-red-500 font-bold text-xl px-1 hover:scale-110"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-2">
+              {anexosPrestadorDaOS.length === 0 ? (
+                <p className="text-xs text-gray-400 italic text-center py-8">
+                  {tokenPrestadorDaOSAnexos
+                    ? "Nenhum arquivo anexado pelo prestador de serviços nesta OS ainda."
+                    : "Nenhum prestador de serviços cadastrado está atribuído a esta OS."}
+                </p>
+              ) : (
+                anexosPrestadorDaOS.map((arq) => {
+                  const ehImagem = /\.(png|jpe?g|gif|webp|bmp)$/i.test(arq.nome.trim());
+                  return (
+                    <div
+                      key={arq.id}
+                      className="flex items-center gap-2.5 bg-amber-50/40 border border-amber-200 rounded-lg p-2.5 text-xs"
+                    >
+                      {ehImagem ? (
+                        <a
+                          href={arq.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-11 h-11 rounded overflow-hidden border border-amber-300 bg-white shrink-0 block"
+                          title={`Abrir ${arq.nome}`}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={arq.url}
+                            alt={arq.nome}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                        </a>
+                      ) : (
+                        <div className="w-11 h-11 rounded border border-amber-200 bg-white flex items-center justify-center text-base shrink-0">
+                          📄
+                        </div>
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        <a
+                          href={arq.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-bold text-blue-600 hover:underline block truncate"
+                          title={arq.nome}
+                        >
+                          {arq.nome}
+                        </a>
+                        <p className="text-[10px] text-gray-500 mt-0.5">
+                          {arq.enviadoPor ? `Por: ${arq.enviadoPor} • ` : ""}
+                          {arq.data ? new Date(arq.data).toLocaleString("pt-BR") : ""}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <a
+                          href={arq.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2 py-1 rounded font-bold text-[11px] whitespace-nowrap"
+                        >
+                          Abrir ↗
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => excluirAnexoPrestadorAdmin(arq)}
+                          disabled={excluindoAnexoPrestadorId === arq.id}
+                          title="Excluir arquivo do prestador"
+                          className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 px-1.5 py-1 rounded font-bold text-[11px] disabled:opacity-40"
+                        >
+                          {excluindoAnexoPrestadorId === arq.id ? "..." : "🗑️"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="bg-gray-50 border-t px-4 py-2.5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setModalAnexosPrestadorNoVinculo(false)}
+                className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded text-xs transition"
               >
                 Fechar
               </button>
