@@ -23,7 +23,9 @@ import {
 import {
   mascaraTelefonePontos,
   montarObrasPublicasDoPrestador,
+  osPertenceAoPrestador,
   sincronizarPrestadorPublico,
+  type AnexoObraPrestador,
   type PrestadorServico,
 } from "../../lib/prestadores";
 
@@ -173,6 +175,8 @@ export default function Dashboard() {
   const [salvandoVinculoVistoria, setSalvandoVinculoVistoria] = useState(false);
   const [anexosVistoriaVinculada, setAnexosVistoriaVinculada] = useState<AnexoVistoria[]>([]);
   const [modalAnexosVistoriaVinculada, setModalAnexosVistoriaVinculada] = useState(false);
+  const [anexosPrestadorDaOS, setAnexosPrestadorDaOS] = useState<AnexoObraPrestador[]>([]);
+  const [excluindoAnexoPrestadorId, setExcluindoAnexoPrestadorId] = useState<string | null>(null);
   const [osLinkModal, setOsLinkModal] = useState<{ os: any; url: string; copiado: boolean } | null>(null);
   
   // Estados para Upload Múltiplo e Exclusão de Anexos
@@ -649,6 +653,65 @@ export default function Dashboard() {
       setAnexosVistoriaVinculada([]);
     };
   }, [vistoriaVinculadaAtivaId, tokenVistoriaVinculadaAtiva]);
+
+  // Ouve em tempo real os anexos enviados pelo Prestador de Serviços para a OS aberta no popup de Anexos
+  const osAnexosId = osAnexos?.id || "";
+  const prestadorDaOSAnexos = osAnexos
+    ? listaPrestadores.find((ps) => osPertenceAoPrestador(osAnexos, ps)) || null
+    : null;
+  const tokenPrestadorDaOSAnexos = prestadorDaOSAnexos?.tokenAcompanhamento || "";
+
+  useEffect(() => {
+    if (!osAnexosId || !tokenPrestadorDaOSAnexos) {
+      return;
+    }
+
+    const unsub = onSnapshot(
+      collection(db, "prestador_publico", tokenPrestadorDaOSAnexos, "anexos"),
+      (snapshot) => {
+        const lista = snapshot.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AnexoObraPrestador, "id">),
+          }))
+          .filter((a) => a.osId === osAnexosId)
+          .sort((a, b) => (b.data || "").localeCompare(a.data || ""));
+        setAnexosPrestadorDaOS(lista);
+      },
+      (error) => {
+        console.warn("Aviso ao ler anexos do prestador na OS:", error.message);
+      }
+    );
+
+    return () => {
+      unsub();
+      setAnexosPrestadorDaOS([]);
+    };
+  }, [osAnexosId, tokenPrestadorDaOSAnexos]);
+
+  const excluirAnexoPrestadorAdmin = async (anexo: AnexoObraPrestador) => {
+    if (!tokenPrestadorDaOSAnexos) return;
+    if (!window.confirm(`Deseja excluir o arquivo "${anexo.nome}" enviado pelo prestador?`)) return;
+
+    setExcluindoAnexoPrestadorId(anexo.id);
+    try {
+      if (anexo.storagePath) {
+        try {
+          await deleteObject(ref(storage, anexo.storagePath));
+        } catch (storageErr: any) {
+          if (storageErr?.code !== "storage/object-not-found") {
+            throw storageErr;
+          }
+        }
+      }
+      await deleteDoc(doc(db, "prestador_publico", tokenPrestadorDaOSAnexos, "anexos", anexo.id));
+    } catch (error) {
+      console.error("Erro ao excluir anexo do prestador:", error);
+      alert("Não foi possível excluir o arquivo do prestador.");
+    } finally {
+      setExcluindoAnexoPrestadorId(null);
+    }
+  };
 
   const salvarVinculoVistoria = async () => {
     if (!osVincularVistoria || !vistoriaSelecionadaVinculo) return;
@@ -2331,6 +2394,47 @@ export default function Dashboard() {
                 <p className="text-gray-500 italic text-center mt-4">Nenhum arquivo enviado.</p>
               )}
             </div>
+
+            {tokenPrestadorDaOSAnexos && (
+              <div className="mt-4 pt-3 border-t border-amber-200">
+                <h3 className="font-bold text-xs text-amber-900 border-b border-amber-100 pb-1 mb-2">
+                  🛠️ Arquivos do Prestador de Serviços ({anexosPrestadorDaOS.length}):
+                </h3>
+                <div className="max-h-36 overflow-y-auto space-y-2 text-[10px] pr-1">
+                  {anexosPrestadorDaOS.length > 0 ? (
+                    anexosPrestadorDaOS.map((arq) => (
+                      <div key={arq.id} className="flex justify-between items-center gap-1.5 bg-amber-50/60 p-2 rounded border border-amber-200 shadow-sm">
+                        <a
+                          href={arq.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-bold text-blue-700 truncate hover:underline flex-1 min-w-0"
+                          title={arq.nome}
+                        >
+                          📄 {arq.nome}
+                        </a>
+                        <span className="text-gray-500 whitespace-nowrap text-[9px] shrink-0">
+                          {arq.data ? new Date(arq.data).toLocaleDateString("pt-BR") : ""}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => excluirAnexoPrestadorAdmin(arq)}
+                          disabled={excluindoAnexoPrestadorId === arq.id}
+                          title="Excluir arquivo do prestador"
+                          className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 px-1.5 py-0.5 rounded font-bold text-[9px] transition disabled:opacity-50 shrink-0"
+                        >
+                          {excluindoAnexoPrestadorId === arq.id ? "..." : "🗑️"}
+                        </button>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-gray-400 italic text-center py-2">
+                      Nenhum arquivo enviado pelo prestador nesta obra.
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

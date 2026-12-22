@@ -27,6 +27,18 @@ export interface ObraPublicaPrestador {
   vistoriaResumo: string;
 }
 
+export interface AnexoObraPrestador {
+  id: string;
+  osId: string;
+  numeroOS?: number;
+  nome: string;
+  url: string;
+  storagePath: string;
+  data: string;
+  tamanho?: number;
+  enviadoPor?: string;
+}
+
 export interface DadosPrestadorPublico {
   prestadorId: string;
   nome: string;

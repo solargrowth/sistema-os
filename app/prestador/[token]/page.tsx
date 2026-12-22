@@ -1,15 +1,30 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { db } from "../../../lib/firebase";
-import { collection, doc, onSnapshot } from "firebase/firestore";
+import { db, storage } from "../../../lib/firebase";
 import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+} from "firebase/firestore";
+import {
+  deleteObject,
+  getDownloadURL,
+  ref,
+  uploadBytesResumable,
+} from "firebase/storage";
+import {
+  MAX_TAMANHO_ANEXO_VISTORIA_BYTES,
+  MAX_TAMANHO_ANEXO_VISTORIA_LABEL,
   formatarDataVistoriaBR,
   formatarTamanhoArquivo,
   type AnexoVistoria,
 } from "../../../lib/vistorias";
 import type {
+  AnexoObraPrestador,
   DadosPrestadorPublico,
   ObraPublicaPrestador,
 } from "../../../lib/prestadores";
@@ -75,6 +90,26 @@ function PrestadorConteudo() {
   const [obraAnexosAtiva, setObraAnexosAtiva] =
     useState<ObraPublicaPrestador | null>(null);
 
+  // Anexos enviados pelo próprio Prestador de Serviços (por obra, até 1 GB por arquivo)
+  const [anexosPrestador, setAnexosPrestador] = useState<AnexoObraPrestador[]>(
+    []
+  );
+  const [obraUploadAtiva, setObraUploadAtiva] =
+    useState<ObraPublicaPrestador | null>(null);
+  const [modoModalUpload, setModoModalUpload] = useState<"anexar" | "ver">(
+    "anexar"
+  );
+  const [arquivosFila, setArquivosFila] = useState<File[]>([]);
+  const [enviandoArquivos, setEnviandoArquivos] = useState(false);
+  const [progressoUpload, setProgressoUpload] = useState("");
+  const [percentualUpload, setPercentualUpload] = useState(0);
+  const [excluindoAnexoId, setExcluindoAnexoId] = useState<string | null>(null);
+  const [mensagemUpload, setMensagemUpload] = useState<{
+    tipo: "sucesso" | "erro";
+    texto: string;
+  } | null>(null);
+  const inputArquivosRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     if (!token) return;
 
@@ -98,8 +133,185 @@ function PrestadorConteudo() {
       }
     );
 
-    return () => unsub();
+    const anexosRef = collection(db, "prestador_publico", token, "anexos");
+    const unsubAnexosPrestador = onSnapshot(
+      anexosRef,
+      (snapshot) => {
+        const lista: AnexoObraPrestador[] = snapshot.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AnexoObraPrestador, "id">),
+          }))
+          .sort((a, b) => (b.data || "").localeCompare(a.data || ""));
+        setAnexosPrestador(lista);
+      },
+      (error) => {
+        console.warn("Aviso ao ler anexos do prestador:", error.message);
+      }
+    );
+
+    return () => {
+      unsub();
+      unsubAnexosPrestador();
+    };
   }, [token]);
+
+  const abrirModalUpload = (
+    obra: ObraPublicaPrestador,
+    modo: "anexar" | "ver" = "anexar"
+  ) => {
+    setObraUploadAtiva(obra);
+    setModoModalUpload(modo);
+    setArquivosFila([]);
+    setProgressoUpload("");
+    setPercentualUpload(0);
+    setMensagemUpload(null);
+    if (inputArquivosRef.current) inputArquivosRef.current.value = "";
+  };
+
+  const fecharModalUpload = () => {
+    if (enviandoArquivos) return;
+    setObraUploadAtiva(null);
+    setArquivosFila([]);
+    setProgressoUpload("");
+    setPercentualUpload(0);
+    setMensagemUpload(null);
+    if (inputArquivosRef.current) inputArquivosRef.current.value = "";
+  };
+
+  const enviarAnexosObra = async () => {
+    if (!obraUploadAtiva || !token || arquivosFila.length === 0) return;
+
+    setEnviandoArquivos(true);
+    setMensagemUpload(null);
+    setPercentualUpload(0);
+    let enviados = 0;
+
+    try {
+      for (let i = 0; i < arquivosFila.length; i++) {
+        const arquivo = arquivosFila[i];
+        if (arquivo.size > MAX_TAMANHO_ANEXO_VISTORIA_BYTES) {
+          throw new Error(
+            `O arquivo "${arquivo.name}" excede o limite máximo de ${MAX_TAMANHO_ANEXO_VISTORIA_LABEL} por arquivo.`
+          );
+        }
+
+        setPercentualUpload(0);
+        setProgressoUpload(
+          `Enviando ${i + 1} de ${arquivosFila.length} (0%)...`
+        );
+
+        const nomeLimpo = arquivo.name.replace(/[^\w.\-()\s]/g, "_");
+        const storagePath = `anexos_prestadores/${token}/${obraUploadAtiva.id}/${Date.now()}_${i}_${nomeLimpo}`;
+        const storageRef = ref(storage, storagePath);
+
+        await new Promise<void>((resolve, reject) => {
+          const uploadTask = uploadBytesResumable(storageRef, arquivo);
+          uploadTask.on(
+            "state_changed",
+            (snapshot) => {
+              const pct =
+                snapshot.totalBytes > 0
+                  ? Math.round(
+                      (snapshot.bytesTransferred / snapshot.totalBytes) * 100
+                    )
+                  : 0;
+              setPercentualUpload(pct);
+              setProgressoUpload(
+                `Enviando ${i + 1} de ${arquivosFila.length} (${pct}%)...`
+              );
+            },
+            (err) => reject(err),
+            () => resolve()
+          );
+        });
+
+        const url = await getDownloadURL(storageRef);
+
+        await addDoc(collection(db, "prestador_publico", token, "anexos"), {
+          osId: obraUploadAtiva.id,
+          numeroOS: obraUploadAtiva.numeroOS || 0,
+          nome: arquivo.name,
+          url,
+          storagePath,
+          data: new Date().toISOString(),
+          tamanho: arquivo.size,
+          enviadoPor: dados?.nome || "Prestador de Serviços",
+        });
+
+        enviados++;
+      }
+
+      setArquivosFila([]);
+      if (inputArquivosRef.current) inputArquivosRef.current.value = "";
+      setMensagemUpload({
+        tipo: "sucesso",
+        texto:
+          enviados === 1
+            ? "1 arquivo anexado com sucesso!"
+            : `${enviados} arquivos anexados com sucesso!`,
+      });
+    } catch (error) {
+      console.error("Erro ao enviar anexos do prestador:", error);
+      const detalhe =
+        error instanceof Error && error.message.includes("excede o limite")
+          ? error.message
+          : null;
+      setMensagemUpload({
+        tipo: "erro",
+        texto:
+          detalhe ||
+          (enviados > 0
+            ? `${enviados} arquivo(s) enviado(s), mas ocorreu um erro nos demais. Verifique sua conexão ou as regras do Firebase.`
+            : "Não foi possível enviar os arquivos. Verifique sua conexão ou se as regras do Firebase Storage e Firestore foram publicadas."),
+      });
+    } finally {
+      setEnviandoArquivos(false);
+      setProgressoUpload("");
+      setPercentualUpload(0);
+    }
+  };
+
+  const excluirAnexoObra = async (anexo: AnexoObraPrestador) => {
+    if (!token) return;
+    if (!window.confirm(`Deseja excluir o arquivo "${anexo.nome}"?`)) return;
+
+    setExcluindoAnexoId(anexo.id);
+    setMensagemUpload(null);
+    try {
+      if (anexo.storagePath) {
+        try {
+          await deleteObject(ref(storage, anexo.storagePath));
+        } catch (storageErr: unknown) {
+          const code =
+            typeof storageErr === "object" &&
+            storageErr !== null &&
+            "code" in storageErr
+              ? String((storageErr as { code?: string }).code)
+              : "";
+          if (code !== "storage/object-not-found") {
+            throw storageErr;
+          }
+        }
+      }
+
+      await deleteDoc(
+        doc(db, "prestador_publico", token, "anexos", anexo.id)
+      );
+      setMensagemUpload({
+        tipo: "sucesso",
+        texto: `Arquivo "${anexo.nome}" excluído.`,
+      });
+    } catch (error) {
+      console.error("Erro ao excluir anexo do prestador:", error);
+      setMensagemUpload({
+        tipo: "erro",
+        texto: "Não foi possível excluir o arquivo.",
+      });
+    } finally {
+      setExcluindoAnexoId(null);
+    }
+  };
 
   const tokensVistoriaKey = useMemo(() => {
     const obras = dados?.obras || [];
@@ -402,6 +614,26 @@ function PrestadorConteudo() {
                           </button>
                         )}
 
+                        {(() => {
+                          const qtdAnexosPS = anexosPrestador.filter(
+                            (a) => a.osId === obra.id
+                          ).length;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => abrirModalUpload(obra, "anexar")}
+                              className="bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs whitespace-nowrap transition flex items-center gap-1.5"
+                            >
+                              <span>📎 Anexar Arquivos</span>
+                              {qtdAnexosPS > 0 && (
+                                <span className="bg-white text-amber-900 px-1.5 rounded-full text-[10px] font-black">
+                                  {qtdAnexosPS}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })()}
+
                         {obra.endereco && (
                           <a
                             href={mapsUrl}
@@ -532,6 +764,315 @@ function PrestadorConteudo() {
                 >
                   Fechar
                 </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL: ANEXAR / VER ARQUIVOS DO PRESTADOR NA OBRA ESPECÍFICA */}
+      {obraUploadAtiva && (() => {
+        const anexosDestaObra = anexosPrestador.filter(
+          (a) => a.osId === obraUploadAtiva.id
+        );
+
+        return (
+          <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-3 z-50">
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+              <div className="bg-amber-50 border-b border-amber-200 px-4 py-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-bold text-amber-950 text-sm truncate">
+                    {modoModalUpload === "ver"
+                      ? `📂 Arquivos da Obra — OS #${obraUploadAtiva.numeroOS || "-"}`
+                      : `📎 Anexar Arquivos — OS #${obraUploadAtiva.numeroOS || "-"}`}
+                  </h2>
+                  <p className="text-[11px] text-amber-800 truncate">
+                    Cliente: {obraUploadAtiva.cliente} • {obraUploadAtiva.endereco || "-"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={fecharModalUpload}
+                  disabled={enviandoArquivos}
+                  className="text-red-500 font-bold text-xl px-1 hover:scale-110 disabled:opacity-40"
+                  aria-label="Fechar"
+                >
+                  &times;
+                </button>
+              </div>
+
+              <div className="bg-slate-50 border-b border-slate-200 px-4 py-2 flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setModoModalUpload("anexar")}
+                  className={`px-3 py-1.5 rounded-lg font-bold border transition ${
+                    modoModalUpload === "anexar"
+                      ? "bg-amber-700 text-white border-amber-700"
+                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+                  }`}
+                >
+                  📎 Anexar Arquivos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModoModalUpload("ver")}
+                  className={`px-3 py-1.5 rounded-lg font-bold border transition ${
+                    modoModalUpload === "ver"
+                      ? "bg-slate-800 text-white border-slate-800"
+                      : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+                  }`}
+                >
+                  📂 Arquivos Enviados ({anexosDestaObra.length})
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto space-y-4">
+                {mensagemUpload && (
+                  <div
+                    className={`px-3 py-2 rounded-lg border text-xs font-semibold ${
+                      mensagemUpload.tipo === "sucesso"
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                        : "bg-red-50 border-red-300 text-red-800"
+                    }`}
+                  >
+                    {mensagemUpload.tipo === "sucesso" ? "✓ " : "⚠️ "}
+                    {mensagemUpload.texto}
+                  </div>
+                )}
+
+                {modoModalUpload === "anexar" ? (
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-3">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Selecionar arquivos para a obra{" "}
+                      <span className="text-amber-900">
+                        OS #{obraUploadAtiva.numeroOS || "-"} — {obraUploadAtiva.cliente}
+                      </span>{" "}
+                      (você pode escolher vários de uma vez):
+                    </label>
+
+                    <input
+                      ref={inputArquivosRef}
+                      type="file"
+                      multiple
+                      disabled={enviandoArquivos}
+                      onChange={(e) => {
+                        const novos = e.target.files
+                          ? Array.from(e.target.files)
+                          : [];
+                        if (novos.length > 0) {
+                          const grandes = novos.filter(
+                            (f) => f.size > MAX_TAMANHO_ANEXO_VISTORIA_BYTES
+                          );
+                          const validos = novos.filter(
+                            (f) => f.size <= MAX_TAMANHO_ANEXO_VISTORIA_BYTES
+                          );
+                          if (grandes.length > 0) {
+                            setMensagemUpload({
+                              tipo: "erro",
+                              texto: `Arquivo(s) acima do limite de ${MAX_TAMANHO_ANEXO_VISTORIA_LABEL} ignorado(s): ${grandes
+                                .map((f) => f.name)
+                                .join(", ")}`,
+                            });
+                          }
+                          if (validos.length > 0) {
+                            setArquivosFila((prev) => [...prev, ...validos]);
+                          }
+                        }
+                        if (inputArquivosRef.current) {
+                          inputArquivosRef.current.value = "";
+                        }
+                      }}
+                      className="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white text-black file:mr-3 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:font-bold file:bg-amber-100 file:text-amber-900 hover:file:bg-amber-200"
+                    />
+                    <p className="text-[11px] text-slate-500">
+                      Limite máximo: <strong>{MAX_TAMANHO_ANEXO_VISTORIA_LABEL}</strong> por arquivo enviado.
+                    </p>
+
+                    {enviandoArquivos && (
+                      <div className="space-y-1">
+                        <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                          <div
+                            className="bg-amber-600 h-2 transition-all duration-200"
+                            style={{ width: `${percentualUpload}%` }}
+                          />
+                        </div>
+                        <p className="text-[11px] text-amber-900 font-semibold text-center">
+                          {progressoUpload || "Enviando arquivos..."}
+                        </p>
+                      </div>
+                    )}
+
+                    {arquivosFila.length > 0 && (
+                      <div className="bg-white border border-amber-200 rounded-lg p-2 space-y-1.5 max-h-40 overflow-y-auto">
+                        <p className="text-[11px] font-bold text-amber-900">
+                          {arquivosFila.length}{" "}
+                          {arquivosFila.length === 1
+                            ? "arquivo na fila:"
+                            : "arquivos na fila:"}
+                        </p>
+                        {arquivosFila.map((arq, idx) => (
+                          <div
+                            key={`${arq.name}-${idx}`}
+                            className="flex items-center justify-between gap-2 text-[11px] bg-amber-50/70 px-2 py-1 rounded text-slate-800"
+                          >
+                            <span className="truncate flex-1" title={arq.name}>
+                              📄 {arq.name}{" "}
+                              <span className="text-slate-400">
+                                ({formatarTamanhoArquivo(arq.size)})
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              disabled={enviandoArquivos}
+                              onClick={() =>
+                                setArquivosFila((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              className="text-red-600 hover:text-red-800 font-bold px-1 disabled:opacity-40"
+                              title="Remover da fila"
+                            >
+                              &times;
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={enviarAnexosObra}
+                      disabled={arquivosFila.length === 0 || enviandoArquivos}
+                      className="w-full bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white font-bold py-2 rounded-lg text-xs transition"
+                    >
+                      {enviandoArquivos
+                        ? progressoUpload || "Enviando arquivos..."
+                        : arquivosFila.length > 1
+                        ? `Confirmar e Enviar (${arquivosFila.length} arquivos)`
+                        : "Confirmar e Enviar Arquivo"}
+                    </button>
+
+                    {anexosDestaObra.length > 0 && (
+                      <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-[11px]">
+                        <span className="text-slate-500">
+                          Esta obra já possui{" "}
+                          <strong>{anexosDestaObra.length}</strong> arquivo(s) enviado(s).
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setModoModalUpload("ver")}
+                          className="text-amber-800 font-bold hover:underline"
+                        >
+                          Ver arquivos →
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                      <h3 className="font-bold text-xs text-slate-700">
+                        Arquivos exclusivos desta obra ({anexosDestaObra.length})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setModoModalUpload("anexar")}
+                        className="text-[11px] font-bold text-amber-800 hover:underline"
+                      >
+                        + Anexar mais
+                      </button>
+                    </div>
+
+                    {anexosDestaObra.length === 0 ? (
+                      <div className="text-center py-8 space-y-2">
+                        <p className="text-xs text-slate-400 italic">
+                          Nenhum arquivo anexado nesta obra ainda.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setModoModalUpload("anexar")}
+                          className="bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs"
+                        >
+                          📎 Anexar Arquivos Agora
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-0.5">
+                        {anexosDestaObra.map((arq) => {
+                          const ehImagem = isArquivoImagem(arq.nome);
+                          return (
+                            <div
+                              key={arq.id}
+                              className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex items-center gap-3 text-xs"
+                            >
+                              {ehImagem ? (
+                                <a
+                                  href={arq.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="w-12 h-12 rounded-md overflow-hidden border border-slate-300 bg-white shrink-0 block"
+                                  title={`Abrir ${arq.nome}`}
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={arq.url}
+                                    alt={arq.nome}
+                                    loading="lazy"
+                                    className="w-full h-full object-cover"
+                                  />
+                                </a>
+                              ) : (
+                                <div className="w-12 h-12 rounded-md border border-slate-200 bg-white flex items-center justify-center text-lg shrink-0">
+                                  📄
+                                </div>
+                              )}
+
+                              <div className="min-w-0 flex-1">
+                                <a
+                                  href={arq.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-bold text-blue-700 hover:underline block truncate"
+                                  title={arq.nome}
+                                >
+                                  {arq.nome}
+                                </a>
+                                <p className="text-[10px] text-slate-500 mt-0.5">
+                                  {arq.data
+                                    ? new Date(arq.data).toLocaleString("pt-BR")
+                                    : ""}
+                                  {arq.tamanho
+                                    ? ` • ${formatarTamanhoArquivo(arq.tamanho)}`
+                                    : ""}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <a
+                                  href={arq.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2 py-1 rounded font-bold text-[11px] whitespace-nowrap"
+                                >
+                                  Abrir ↗
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => excluirAnexoObra(arq)}
+                                  disabled={excluindoAnexoId === arq.id}
+                                  title="Excluir arquivo"
+                                  className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 px-1.5 py-1 rounded text-[11px] font-bold disabled:opacity-40"
+                                >
+                                  {excluindoAnexoId === arq.id ? "..." : "🗑️"}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
